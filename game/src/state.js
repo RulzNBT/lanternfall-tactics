@@ -1,109 +1,257 @@
-// state.js — game state creation, initiative queue, movement ranges. One job: rules of position.
-import { CLASSES, TERRAIN, COLS, ROWS } from './config.js';
-import { CHAPTERS } from './maps.js';
+// Game state: unit creation, the initiative queue, movement reachability
+// (Dijkstra over terrain costs) and win/lose checks. No rendering here,
+// so the same code can be driven headlessly for balance simulation.
 
-let nextId = 1;
-export function makeUnit(side, cls, name, x, y, level = 1) {
-  const c = CLASSES[cls];
-  const grow = level - 1;
-  return { id: nextId++, side, cls, name, x, y, px: x, py: y, level,
-    maxHp: c.hp + grow * 3, hp: c.hp + grow * 3,
-    atk: c.atk + grow, def: c.def + Math.floor(grow / 2), spd: c.spd,
-    move: c.move, range: c.range, hit: c.hit, crit: c.crit,
-    cd: 0, burn: 0, movedTiles: 0, flash: 0, dead: false };
+import {
+  COLS, ROWS, TERRAIN, HERO_CLASSES, ENEMY_TYPES, HERO_ROSTER,
+  classOf, tileKey, manhattan, inBoard,
+} from "./config.js";
+import { CHAPTERS } from "./maps.js";
+
+let nextUid = 1;
+
+function makeUnit(side, cls, name, x, y, bonus) {
+  const base = side === "hero" ? HERO_CLASSES[cls] : ENEMY_TYPES[cls];
+  const hpBonus = bonus ? bonus.hp : 0;
+  const atkBonus = bonus ? bonus.atk : 0;
+  return {
+    uid: nextUid++,
+    side, cls, name, x, y,
+    maxHp: base.hp + hpBonus,
+    hp: base.hp + hpBonus,
+    atk: base.atk + atkBonus,
+    def: base.def, spd: base.spd, move: base.move,
+    minRange: base.minRange, maxRange: base.maxRange,
+    hit: base.hit, crit: base.crit,
+    alive: true,
+    cooldown: 0,
+    burnTurns: 0,
+    movedTiles: 0,
+    hasMoved: false,
+    level: bonus ? bonus.level : 1,
+  };
 }
 
-export function createChapter(index, carryLevels = {}) {
-  const ch = CHAPTERS[index];
+// carry: { heroId: {hp, atk, level} } level-up bonuses kept between chapters.
+export function createGame(chapterIndex, carry) {
+  const chapter = CHAPTERS[chapterIndex];
   const units = [];
-  for (const [cls, name, x, y] of ch.players)
-    units.push(makeUnit('player', cls, name, x, y, carryLevels[name] || 1));
-  for (const [cls, name, x, y] of ch.enemies)
-    units.push(makeUnit('enemy', cls, name, x, y, 1 + Math.floor(index / 2)));
-  const s = { chapter: index, title: ch.title, objective: ch.objective, kind: ch.kind,
-    grid: ch.grid.map(r => r.split('')), units, round: 1, queue: [], turnPos: 0,
-    phase: 'play', selected: null, hover: null, mode: 'move', log: [], floaters: [],
-    banner: ch.title, bannerT: 2.2, result: null, shake: 0, time: 0, cursor: { x: 1, y: 4 },
-    movedFrom: null, rngState: 1234567 + index * 99991, kills: 0 };
-  rebuildQueue(s);
-  log(s, ch.objective);
-  return s;
+  for (const hero of HERO_ROSTER) {
+    const spawn = chapter.heroes[hero.id];
+    const unit = makeUnit("hero", hero.cls, hero.name, spawn[0], spawn[1],
+      carry ? carry[hero.id] : null);
+    unit.heroId = hero.id;
+    units.push(unit);
+  }
+  const nameCounts = {};
+  for (const [cls, x, y] of chapter.enemies) {
+    const baseName = ENEMY_TYPES[cls].name;
+    nameCounts[cls] = (nameCounts[cls] || 0) + 1;
+    const label = ENEMY_TYPES[cls].boss ? baseName
+      : baseName + " " + String.fromCharCode(64 + nameCounts[cls]);
+    units.push(makeUnit("enemy", cls, label, x, y, null));
+  }
+  const state = {
+    chapterIndex,
+    chapter,
+    terrain: chapter.terrain.map((row) => row.split("")),
+    units,
+    round: 1,
+    queue: [],
+    log: [],
+    foesFelled: 0,
+    over: null, // "victory" | "defeat"
+    rngState: (987654321 + chapterIndex * 12345) | 0,
+  };
+  state.queue = buildQueue(state);
+  pushLog(state, chapter.title + " — " + chapter.objective, "info");
+  return state;
 }
 
-export function log(s, text, kind = '') { s.log.unshift({ text, kind }); s.log = s.log.slice(0, 7); }
-export function rng(s) { s.rngState = (s.rngState * 1103515245 + 12345) % 2147483648; return s.rngState / 2147483648; }
-
-export function terrainAt(s, x, y) { return TERRAIN[s.grid[y][x]]; }
-export function unitAt(s, x, y) { return s.units.find(u => !u.dead && u.x === x && u.y === y) || null; }
-export function alive(s, side) { return s.units.filter(u => !u.dead && u.side === side); }
-export const dist = (a, b) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
-export const inBounds = (x, y) => x >= 0 && y >= 0 && x < COLS && y < ROWS;
-
-export function rebuildQueue(s) {
-  s.queue = s.units.filter(u => !u.dead)
-    .sort((a, b) => b.spd - a.spd || (a.side === 'player' ? -1 : 1) || a.id - b.id)
-    .map(u => u.id);
-  s.turnPos = 0;
+// Initiative: fastest first; heroes win ties so the player opens exchanges.
+export function buildQueue(state) {
+  return state.units
+    .filter((u) => u.alive)
+    .sort((a, b) => (b.spd - a.spd) || (a.side === b.side ? a.uid - b.uid
+      : a.side === "hero" ? -1 : 1))
+    .map((u) => u.uid);
 }
-export function currentUnit(s) {
-  while (s.turnPos < s.queue.length) {
-    const u = s.units.find(v => v.id === s.queue[s.turnPos]);
-    if (u && !u.dead) return u;
-    s.turnPos++;
+
+export function unitById(state, uid) {
+  return state.units.find((u) => u.uid === uid) || null;
+}
+
+export function currentUnit(state) {
+  while (state.queue.length) {
+    const unit = unitById(state, state.queue[0]);
+    if (unit && unit.alive) return unit;
+    state.queue.shift();
   }
   return null;
 }
 
-/** Dijkstra over terrain costs. Enemies block passage; allies may be passed, not shared. */
-export function moveRange(s, unit) {
-  const best = new Map([[unit.x + ',' + unit.y, { x: unit.x, y: unit.y, cost: 0, from: null }]]);
+export function terrainAt(state, x, y) {
+  if (!inBoard(x, y)) return TERRAIN["#"];
+  return TERRAIN[state.terrain[y][x]];
+}
+
+export function unitAt(state, x, y) {
+  return state.units.find((u) => u.alive && u.x === x && u.y === y) || null;
+}
+
+export function livingHeroes(state) {
+  return state.units.filter((u) => u.alive && u.side === "hero");
+}
+
+export function livingEnemies(state) {
+  return state.units.filter((u) => u.alive && u.side === "enemy");
+}
+
+// Seeded RNG so screenshot poses and simulations are reproducible.
+export function roll(state) {
+  let s = state.rngState | 0;
+  s ^= s << 13; s ^= s >>> 17; s ^= s << 5;
+  state.rngState = s | 0;
+  return ((s >>> 0) % 10000) / 100;
+}
+
+// Dijkstra from the unit's tile. Friendly units may be passed through but
+// not stopped on; foes block entirely. Returns Map key -> {x,y,cost,prev}.
+export function reachableTiles(state, unit) {
+  const result = new Map();
+  const startKey = tileKey(unit.x, unit.y);
+  result.set(startKey, { x: unit.x, y: unit.y, cost: 0, prev: null });
   const frontier = [{ x: unit.x, y: unit.y, cost: 0 }];
   while (frontier.length) {
     frontier.sort((a, b) => a.cost - b.cost);
-    const cur = frontier.shift();
-    for (const [dx, dy] of [[1,0],[-1,0],[0,1],[0,-1]]) {
-      const x = cur.x + dx, y = cur.y + dy;
-      if (!inBounds(x, y)) continue;
-      const t = terrainAt(s, x, y);
-      if (!t.pass) continue;
-      const occ = unitAt(s, x, y);
-      if (occ && occ.side !== unit.side) continue;
-      const cost = cur.cost + t.cost;
+    const node = frontier.shift();
+    const known = result.get(tileKey(node.x, node.y));
+    if (!known || node.cost > known.cost) continue;
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nx = node.x + dx, ny = node.y + dy;
+      if (!inBoard(nx, ny)) continue;
+      const terrain = terrainAt(state, nx, ny);
+      if (!terrain.passable) continue;
+      const occupant = unitAt(state, nx, ny);
+      if (occupant && occupant.side !== unit.side) continue;
+      const cost = node.cost + terrain.cost;
       if (cost > unit.move) continue;
-      const key = x + ',' + y, prev = best.get(key);
-      if (!prev || cost < prev.cost) {
-        best.set(key, { x, y, cost, from: cur.x + ',' + cur.y });
-        frontier.push({ x, y, cost });
+      const key = tileKey(nx, ny);
+      const existing = result.get(key);
+      if (!existing || cost < existing.cost) {
+        result.set(key, { x: nx, y: ny, cost, prev: tileKey(node.x, node.y) });
+        frontier.push({ x: nx, y: ny, cost });
       }
     }
   }
-  for (const [key, tile] of [...best]) {
-    const occ = unitAt(s, tile.x, tile.y);
-    if (occ && occ.id !== unit.id) best.delete(key);
+  // Cannot end the move on top of another unit.
+  for (const [key, tile] of result) {
+    const occupant = unitAt(state, tile.x, tile.y);
+    if (occupant && occupant.uid !== unit.uid) result.delete(key);
   }
-  return best;
+  return result;
 }
 
-export function pathTo(range, x, y) {
-  const path = []; let key = x + ',' + y;
-  while (key && range.has(key)) { const t = range.get(key); path.unshift({ x: t.x, y: t.y }); key = t.from; }
+export function pathTo(reachable, x, y) {
+  const path = [];
+  let key = tileKey(x, y);
+  while (key) {
+    const tile = reachable.get(key);
+    if (!tile) return [];
+    path.unshift({ x: tile.x, y: tile.y });
+    key = tile.prev;
+  }
   return path;
 }
 
-/** Tiles a unit could strike from a given tile (range band, hill extends ranged weapons). */
-export function attackTilesFrom(s, unit, x, y) {
-  const [lo, hi0] = unit.range;
-  const hi = hi0 + (hi0 > 1 && terrainAt(s, x, y).high ? 1 : 0);
+// Effective weapon range from a tile: high ground extends ranged weapons.
+export function rangeFrom(state, unit, x, y) {
+  let max = unit.maxRange;
+  if (max > 1 && terrainAt(state, x, y).highGround) max += 1;
+  return { min: unit.minRange, max };
+}
+
+export function canHitFrom(state, unit, fromX, fromY, target) {
+  const dist = manhattan(fromX, fromY, target.x, target.y);
+  const range = rangeFrom(state, unit, fromX, fromY);
+  return dist >= range.min && dist <= range.max;
+}
+
+// Tiles the unit could strike from where it currently stands.
+export function attackTiles(state, unit, fromX, fromY) {
   const tiles = [];
-  for (let ty = 0; ty < ROWS; ty++) for (let tx = 0; tx < COLS; tx++) {
-    const d = Math.abs(tx - x) + Math.abs(ty - y);
-    if (d >= lo && d <= hi) tiles.push({ x: tx, y: ty });
+  const range = rangeFrom(state, unit, fromX, fromY);
+  for (let y = 0; y < ROWS; y++) {
+    for (let x = 0; x < COLS; x++) {
+      const dist = manhattan(fromX, fromY, x, y);
+      if (dist >= range.min && dist <= range.max) tiles.push({ x, y });
+    }
   }
   return tiles;
 }
-export function canHitFrom(s, unit, x, y, target) {
-  const [lo, hi0] = unit.range;
-  const hi = hi0 + (hi0 > 1 && terrainAt(s, x, y).high ? 1 : 0);
-  const d = Math.abs(target.x - x) + Math.abs(target.y - y);
-  return d >= lo && d <= hi;
+
+export function pushLog(state, text, kind) {
+  state.log.unshift({ text, kind: kind || "info" });
+  if (state.log.length > 40) state.log.length = 40;
+}
+
+// Called when a unit's turn begins: cooldowns tick, ember and burn bite,
+// the lantern fort mends its holder. Returns events for floating text.
+export function startOfTurn(state, unit) {
+  const events = [];
+  unit.hasMoved = false;
+  unit.movedTiles = 0;
+  if (unit.cooldown > 0) unit.cooldown -= 1;
+  const terrain = terrainAt(state, unit.x, unit.y);
+  if (terrain.burn) {
+    unit.hp -= terrain.burn;
+    events.push({ unit, amount: -terrain.burn, label: "Ember " + terrain.burn });
+    pushLog(state, unit.name + " is scorched by ember ground (" + terrain.burn + ").", "bad");
+  }
+  if (unit.burnTurns > 0 && unit.hp > 0) {
+    unit.burnTurns -= 1;
+    unit.hp -= 3;
+    events.push({ unit, amount: -3, label: "Burn 3" });
+    pushLog(state, unit.name + " burns for 3.", "bad");
+  }
+  if (terrain.heal && unit.hp > 0 && unit.hp < unit.maxHp) {
+    const healed = Math.min(terrain.heal, unit.maxHp - unit.hp);
+    unit.hp += healed;
+    events.push({ unit, amount: healed, label: "+" + healed });
+    pushLog(state, "The Lantern Fort mends " + unit.name + " (+" + healed + ").", "good");
+  }
+  if (unit.hp <= 0 && unit.alive) {
+    unit.hp = 0;
+    unit.alive = false;
+    if (unit.side === "enemy") state.foesFelled += 1;
+    events.push({ unit, amount: 0, label: "FALLEN" });
+    pushLog(state, unit.name + " falls.", unit.side === "hero" ? "bad" : "good");
+  }
+  checkEnd(state);
+  return events;
+}
+
+export function checkEnd(state) {
+  if (state.over) return state.over;
+  if (livingHeroes(state).length === 0) {
+    state.over = "defeat";
+    pushLog(state, "The lanterns go dark...", "bad");
+    return state.over;
+  }
+  const win = state.chapter.win;
+  if (win.kind === "rout" && livingEnemies(state).length === 0) state.over = "victory";
+  if (win.kind === "boss" &&
+      !state.units.some((u) => u.alive && u.cls === win.cls)) state.over = "victory";
+  if (win.kind === "seize") {
+    const holder = unitAt(state, win.x, win.y);
+    if (holder && holder.side === "hero" && holder.seized) state.over = "victory";
+    if (livingEnemies(state).length === 0) state.over = "victory";
+  }
+  if (state.over === "victory") pushLog(state, "Victory! " + state.chapter.winText, "good");
+  return state.over;
+}
+
+export function describeUnit(unit) {
+  const cls = classOf(unit);
+  return unit.name + " · " + cls.name;
 }

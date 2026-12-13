@@ -1,124 +1,261 @@
-// combat.js — forecasts, strikes, counterattacks, abilities, end-of-turn effects.
-// One job: resolving violence, with every modifier named so the forecast can show it.
-import { CLASSES } from './config.js';
-import { terrainAt, unitAt, log, rng, dist, inBounds } from './state.js';
-import { sfx } from './audio.js';
+// Combat maths and resolution: forecasts the player can trust, strikes
+// with honest miss reasons, counterattacks, and the five hero abilities.
 
-export function forecast(s, attacker, defender, fromX = attacker.x, fromY = attacker.y) {
-  const dt = terrainAt(s, defender.x, defender.y);
-  const at = terrainAt(s, fromX, fromY);
-  const mods = [];
-  let dmg = Math.max(1, attacker.atk - defender.def - dt.def);
-  if (dt.def) mods.push(`${dt.name} +${dt.def} DEF`);
-  let hit = attacker.hit - dt.evade;
-  if (dt.evade) mods.push(`${dt.name} +${dt.evade} evade`);
-  if (at.high) { hit += 10; mods.push('High ground +10 hit'); }
-  if (attacker.cls === 'lancer' && attacker.movedTiles >= 3) { dmg += 3; mods.push('Charge +3 DMG'); }
-  hit = Math.max(5, Math.min(100, hit));
-  const strikes = attacker.spd >= defender.spd + 4 ? 2 : 1;
-  if (strikes === 2) mods.push('Speed +4: strikes twice');
-  return { dmg, hit, crit: attacker.crit, strikes, mods };
+import { classOf, manhattan, inBoard } from "./config.js";
+import {
+  terrainAt, unitAt, roll, pushLog, checkEnd, canHitFrom,
+} from "./state.js";
+
+function clampHit(value) {
+  return Math.max(5, Math.min(100, Math.round(value)));
 }
 
-export function addFloater(s, x, y, text, color, big = false) {
-  s.floaters.push({ x, y, text, color, t: 0, big });
-}
+// One-directional forecast: attacker standing at (fromX, fromY) striking
+// defender. dmgMult scales damage for abilities; flatBonus is the lancer
+// charge. Terrain modifiers are named so the forecast can explain itself.
+export function strikeForecast(state, attacker, defender, fromX, fromY, opts) {
+  const options = opts || {};
+  const dmgMult = options.dmgMult || 1;
+  const flatBonus = options.flatBonus || 0;
+  const defTerrain = terrainAt(state, defender.x, defender.y);
+  const atkTerrain = terrainAt(state, fromX, fromY);
+  const notes = [];
 
-function dealDamage(s, target, amount, label) {
-  target.hp -= amount; target.flash = 0.35; s.shake = Math.max(s.shake, 0.18);
-  addFloater(s, target.x, target.y, `-${amount}`, '#fca5a5', amount >= 12);
-  if (target.hp <= 0 && !target.dead) {
-    target.hp = 0; target.dead = true;
-    addFloater(s, target.x, target.y, 'FALLEN', '#fbbf24', true);
-    log(s, `${target.name} (${CLASSES[target.cls].label}) has fallen!`, target.side === 'enemy' ? 'good' : 'bad');
-    if (target.side === 'enemy') s.kills++;
-    sfx('fall');
-  } else log(s, label);
-}
-
-export function strike(s, attacker, defender, scale = 1, label = '') {
-  const f = forecast(s, attacker, defender);
-  const roll = rng(s) * 100;
-  if (roll > f.hit) {
-    const dt = terrainAt(s, defender.x, defender.y);
-    const why = dt.evade ? `${dt.name} cover` : 'a sidestep';
-    addFloater(s, defender.x, defender.y, 'MISS', '#9db2d8');
-    log(s, `${attacker.name} misses ${defender.name} — ${why} (needed ${f.hit}%).`, 'dim');
-    sfx('miss'); return false;
+  let rawDamage = attacker.atk + flatBonus - defender.def - defTerrain.def;
+  if (options.ignoreHalfDef) {
+    rawDamage = attacker.atk + flatBonus -
+      Math.floor((defender.def + defTerrain.def) / 2);
   }
-  const crit = rng(s) * 100 < f.crit;
-  const dmg = Math.max(1, Math.round(f.dmg * scale * (crit ? 2 : 1)));
-  if (crit) addFloater(s, defender.x, defender.y - 0.4, 'CRITICAL!', '#fbbf24', true);
-  sfx(crit ? 'crit' : 'hit');
-  dealDamage(s, defender, dmg, `${label || attacker.name} hits ${defender.name} for ${dmg}${crit ? ' (crit)' : ''}.`);
-  return true;
-}
+  const damage = Math.max(1, Math.round(rawDamage * dmgMult));
+  if (defTerrain.def > 0) notes.push(defTerrain.name + " +" + defTerrain.def + " DEF");
+  if (flatBonus > 0) notes.push("Charge +" + flatBonus + " DMG");
 
-/** Full attack exchange: strike(s), counterattack if able, follow-up strike. */
-export function resolveAttack(s, attacker, defender) {
-  const f = forecast(s, attacker, defender);
-  strike(s, attacker, defender);
-  if (!defender.dead && canCounter(s, defender, attacker)) {
-    log(s, `${defender.name} counterattacks!`, 'dim');
-    strike(s, defender, attacker);
+  let hit = attacker.hit - defTerrain.evade;
+  if (defTerrain.evade > 0) notes.push(defTerrain.name + " +" + defTerrain.evade + " evade");
+  if (atkTerrain.highGround && attacker.maxRange > 1) {
+    hit += 10;
+    notes.push("High ground +10 hit, +1 range");
   }
-  if (f.strikes === 2 && !attacker.dead && !defender.dead) strike(s, attacker, defender);
-}
-export function canCounter(s, defender, attacker) {
-  const [lo, hi] = defender.range;
-  const d = dist(defender, attacker);
-  return d >= lo && d <= hi + (hi > 1 && terrainAt(s, defender.x, defender.y).high ? 1 : 0);
+  if (options.ability) hit = 92 - Math.floor(defTerrain.evade / 2);
+
+  const strikes = options.single ? 1 : (attacker.spd - defender.spd >= 4 ? 2 : 1);
+  if (strikes === 2) notes.push("SPD " + attacker.spd + " vs " + defender.spd + ": strikes twice");
+
+  return {
+    damage,
+    critDamage: Math.floor(damage * 1.5) + 2,
+    hit: clampHit(hit),
+    crit: attacker.crit,
+    strikes,
+    lethal: damage * strikes >= defender.hp,
+    notes,
+    defTerrainName: defTerrain.name,
+  };
 }
 
-/** Ability targeting shapes, shared by input, AI and the overlay renderer. */
-export function abilityTiles(s, unit, tx, ty) {
+// Full forecast including the counterattack, priced before the player commits.
+export function forecast(state, attacker, defender, fromX, fromY, opts) {
+  const options = opts || {};
+  const attack = strikeForecast(state, attacker, defender, fromX, fromY, options);
+  let counter = null;
+  const defenderSurvives = attack.damage * attack.strikes < defender.hp;
+  if (!options.noCounter && defenderSurvives &&
+      canHitFrom(state, defender, defender.x, defender.y,
+        { x: fromX, y: fromY })) {
+    counter = strikeForecast(state, defender, attacker, defender.x, defender.y, {});
+    // The counter forecast must price the attacker's tile, not its old one.
+    const atkTerrain = terrainAt(state, fromX, fromY);
+    counter = strikeForecast(state,
+      defender,
+      Object.assign({}, attacker, { x: fromX, y: fromY }),
+      defender.x, defender.y, {});
+    counter.defTerrainName = atkTerrain.name;
+  }
+  return { attack, counter, fromX, fromY };
+}
+
+function applyDamage(state, target, amount, events, label) {
+  target.hp -= amount;
+  events.push({ unit: target, amount: -amount, label: label || String(amount) });
+  if (target.hp <= 0 && target.alive) {
+    target.hp = 0;
+    target.alive = false;
+    if (target.side === "enemy") state.foesFelled += 1;
+    events.push({ unit: target, amount: 0, label: "FALLEN" });
+    pushLog(state, target.name + " falls!", target.side === "hero" ? "bad" : "good");
+  }
+}
+
+function resolveStrikes(state, attacker, defender, fc, events, verb) {
+  for (let i = 0; i < fc.strikes; i++) {
+    if (!defender.alive) break;
+    const hitRoll = roll(state);
+    if (hitRoll > fc.hit) {
+      const reason = fc.defTerrainName !== "Meadow" && fc.defTerrainName !== "Bridge"
+        ? fc.defTerrainName + " cover" : "a desperate dodge";
+      events.push({ unit: defender, amount: 0, label: "MISS" });
+      pushLog(state, attacker.name + " misses " + defender.name + " — " + reason +
+        " (needed " + fc.hit + "% or less, rolled " + Math.ceil(hitRoll) + ").",
+        attacker.side === "hero" ? "bad" : "good");
+      continue;
+    }
+    const critRoll = roll(state);
+    const isCrit = critRoll <= fc.crit;
+    const damage = isCrit ? fc.critDamage : fc.damage;
+    pushLog(state, attacker.name + " " + verb + " " + defender.name + " for " +
+      damage + (isCrit ? " — CRITICAL!" : "."),
+      attacker.side === "hero" ? "good" : "bad");
+    if (isCrit) events.push({ unit: attacker, amount: 0, label: "CRIT!", crit: true });
+    applyDamage(state, defender, damage, events, String(damage));
+  }
+}
+
+// A basic attack plus counterattack. Returns floating-text events.
+export function resolveAttack(state, attacker, defender, opts) {
+  const options = opts || {};
+  const events = [];
+  const fc = forecast(state, attacker, defender, attacker.x, attacker.y, options);
+  resolveStrikes(state, attacker, defender, fc.attack, events, "strikes");
+  if (defender.alive && fc.counter) {
+    pushLog(state, defender.name + " counterattacks!", "info");
+    const counterFc = strikeForecast(state, defender, attacker,
+      defender.x, defender.y, {});
+    resolveStrikes(state, defender, attacker, counterFc, events, "counters");
+  }
+  checkEnd(state);
+  return events;
+}
+
+// ---- Abilities -----------------------------------------------------------
+// Each ability declares how it targets and what it does. Targeting kinds:
+// "self" (cleave), "foe" (skewer), "tile" (volley, fireball), "ally" (mend).
+
+export function abilityTargetKind(unit) {
+  const id = classOf(unit).ability.id;
+  if (id === "cleave") return "self";
+  if (id === "skewer") return "foe";
+  if (id === "mend") return "ally";
+  return "tile";
+}
+
+// Tiles painted gold while aiming an ability at (tx, ty).
+export function abilityArea(state, unit, tx, ty) {
+  const id = classOf(unit).ability.id;
   const tiles = [];
-  const push = (x, y) => { if (inBounds(x, y)) tiles.push({ x, y }); };
-  if (unit.cls === 'vanguard') { for (const [dx, dy] of [[1,0],[-1,0],[0,1],[0,-1]]) push(unit.x + dx, unit.y + dy); }
-  else if (unit.cls === 'lancer') { const dx = Math.sign(tx - unit.x), dy = Math.sign(ty - unit.y);
-    if (Math.abs(tx - unit.x) >= Math.abs(ty - unit.y)) { push(unit.x + dx, unit.y); push(unit.x + dx * 2, unit.y); }
-    else { push(unit.x, unit.y + dy); push(unit.x, unit.y + dy * 2); } }
-  else if (unit.cls === 'archer') { for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) push(tx + dx, ty + dy); }
-  else if (unit.cls === 'pyre' || unit.cls === 'ashlord') { push(tx, ty); for (const [dx, dy] of [[1,0],[-1,0],[0,1],[0,-1]]) push(tx + dx, ty + dy); }
-  else push(tx, ty);
+  if (id === "cleave") {
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      if (inBoard(unit.x + dx, unit.y + dy)) tiles.push({ x: unit.x + dx, y: unit.y + dy });
+    }
+  } else if (id === "skewer") {
+    tiles.push({ x: tx, y: ty });
+    const dx = Math.sign(tx - unit.x), dy = Math.sign(ty - unit.y);
+    if ((dx === 0) !== (dy === 0)) {
+      const bx = tx + dx, by = ty + dy;
+      if (inBoard(bx, by)) tiles.push({ x: bx, y: by });
+    }
+  } else if (id === "volley") {
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        if (inBoard(tx + dx, ty + dy)) tiles.push({ x: tx + dx, y: ty + dy });
+      }
+    }
+  } else if (id === "fireball") {
+    for (const [dx, dy] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      if (inBoard(tx + dx, ty + dy)) tiles.push({ x: tx + dx, y: ty + dy });
+    }
+  } else if (id === "mend") {
+    tiles.push({ x: tx, y: ty });
+  }
   return tiles;
 }
 
-export function useAbility(s, unit, tx, ty) {
-  const ab = CLASSES[unit.cls].ability;
-  unit.cd = ab.cd;
-  log(s, `${unit.name} uses ${ab.name}!`, 'gold');
-  if (unit.cls === 'warden') {
-    const ally = unitAt(s, tx, ty);
-    if (ally) { const healed = Math.min(14, ally.maxHp - ally.hp); ally.hp += healed; ally.burn = 0;
-      addFloater(s, ally.x, ally.y, `+${healed}`, '#4ade80', true);
-      log(s, `${unit.name} mends ${ally.name} for ${healed} HP.`, 'good'); sfx('heal'); }
-    return;
+// Is (tx, ty) a legal aim point for this unit's ability right now?
+export function abilityTargetLegal(state, unit, tx, ty) {
+  const id = classOf(unit).ability.id;
+  const dist = manhattan(unit.x, unit.y, tx, ty);
+  if (id === "cleave") return true;
+  if (id === "skewer") {
+    const target = unitAt(state, tx, ty);
+    return !!target && target.side !== unit.side &&
+      dist >= unit.minRange && dist <= unit.maxRange &&
+      (tx === unit.x || ty === unit.y);
   }
-  const scale = unit.cls === 'vanguard' ? 0.7 : unit.cls === 'archer' ? 0.6 : unit.cls === 'lancer' ? 1.1 : 0.85;
-  for (const t of abilityTiles(s, unit, tx, ty)) {
-    const target = unitAt(s, t.x, t.y);
-    if (unit.cls === 'pyre' && s.grid[t.y][t.x] === '.') s.grid[t.y][t.x] = 'e';
-    if (target && target.side !== unit.side && !target.dead) {
-      if (unit.cls === 'pyre' || unit.cls === 'ashlord') target.burn = 2;
-      strike(s, unit, target, scale, `${ab.name}`);
-    }
+  if (id === "volley") return dist >= 2 && dist <= 3;
+  if (id === "fireball") return dist >= 1 && dist <= 2;
+  if (id === "mend") {
+    const target = unitAt(state, tx, ty);
+    return !!target && target.side === unit.side && dist <= 2 &&
+      target.hp < target.maxHp;
   }
-  sfx('ability');
+  return false;
 }
 
-/** Burn, fort healing, cooldowns — applied when a unit's turn begins. */
-export function startOfTurn(s, unit) {
-  if (unit.cd > 0) unit.cd--;
-  const t = terrainAt(s, unit.x, unit.y);
-  if (t.fort && unit.hp < unit.maxHp) {
-    const healed = Math.min(4, unit.maxHp - unit.hp); unit.hp += healed;
-    addFloater(s, unit.x, unit.y, `+${healed}`, '#4ade80');
-    log(s, `${unit.name} recovers ${healed} HP at the Lantern Fort.`, 'good');
+export function chargeBonus(unit) {
+  return unit.cls === "lancer" && unit.movedTiles >= 3 ? 4 : 0;
+}
+
+// Execute the ability aimed at (tx, ty). Sets cooldown; returns events.
+export function resolveAbility(state, unit, tx, ty) {
+  const ability = classOf(unit).ability;
+  const events = [];
+  unit.cooldown = ability.cooldown;
+  const foesIn = (tiles) => tiles
+    .map((t) => unitAt(state, t.x, t.y))
+    .filter((u) => u && u.side !== unit.side);
+
+  if (ability.id === "cleave") {
+    const foes = foesIn(abilityArea(state, unit, unit.x, unit.y));
+    pushLog(state, unit.name + " unleashes Cleave!", "good");
+    for (const foe of foes) {
+      const fc = strikeForecast(state, unit, foe, unit.x, unit.y,
+        { dmgMult: 0.7, single: true, ability: true });
+      resolveStrikes(state, unit, foe, fc, events, "cleaves");
+    }
+    if (!foes.length) pushLog(state, "Cleave finds no foe in reach.", "info");
+  } else if (ability.id === "skewer") {
+    const area = abilityArea(state, unit, tx, ty);
+    pushLog(state, unit.name + " drives the Dawnlance through!", "good");
+    area.forEach((tile, index) => {
+      const foe = unitAt(state, tile.x, tile.y);
+      if (!foe || foe.side === unit.side) return;
+      const fc = strikeForecast(state, unit, foe, unit.x, unit.y, {
+        dmgMult: index === 0 ? 1 : 0.7, single: true, ability: true,
+        flatBonus: chargeBonus(unit),
+      });
+      resolveStrikes(state, unit, foe, fc, events, "skewers");
+    });
+  } else if (ability.id === "volley" || ability.id === "fireball") {
+    const isFire = ability.id === "fireball";
+    pushLog(state, unit.name + (isFire ? " hurls a Fireball!" : " calls a Volley!"), "good");
+    const area = abilityArea(state, unit, tx, ty);
+    for (const foe of foesIn(area)) {
+      const fc = strikeForecast(state, unit, foe, unit.x, unit.y, {
+        dmgMult: isFire ? 1 : 0.6, single: true, ability: true,
+        ignoreHalfDef: isFire,
+      });
+      const before = foe.hp;
+      resolveStrikes(state, unit, foe, fc, events, isFire ? "burns" : "riddles");
+      if (isFire && foe.alive && foe.hp < before) {
+        foe.burnTurns = 2;
+        pushLog(state, foe.name + " catches fire (burns 2 turns).", "good");
+      }
+    }
+    if (isFire) {
+      for (const tile of area) {
+        const ch = state.terrain[tile.y][tile.x];
+        if (ch === "." || ch === "T" || ch === "^") state.terrain[tile.y][tile.x] = "e";
+      }
+      pushLog(state, "The ground smoulders where the fireball fell.", "info");
+    }
+  } else if (ability.id === "mend") {
+    const ally = unitAt(state, tx, ty);
+    if (ally) {
+      const healed = Math.min(14, ally.maxHp - ally.hp);
+      ally.hp += healed;
+      events.push({ unit: ally, amount: healed, label: "+" + healed });
+      pushLog(state, unit.name + " mends " + ally.name + " (+" + healed + " HP).", "good");
+    }
   }
-  if ((t.ember || unit.burn > 0) && !unit.dead) {
-    if (unit.burn > 0) unit.burn--;
-    dealDamage(s, unit, 3, `${unit.name} burns for 3 on the ember ground.`);
-  }
-  unit.movedTiles = 0;
+  checkEnd(state);
+  return events;
 }

@@ -1,98 +1,142 @@
-// shots.js — deterministic mid-battle scenes for screenshots (?shot=cover|ability|boss|victory).
-// One job: pose the real game state so each screenshot shows a different strength.
-import { log } from './state.js';
+// Deterministic screenshot poses. Each scene is a real mid-battle state
+// built through the same state/combat code the player uses — units are
+// repositioned onto passable tiles, wounded, and the initiative queue is
+// rotated so the acting unit leads. Time is frozen and no AI runs.
 
-function place(s, name, x, y, hp) {
-  const u = s.units.find(v => v.name === name && !v.dead) || s.units.filter(v => v.name === name)[0];
-  if (!u) return null;
-  u.x = x; u.y = y; u.px = x; u.py = y;
-  if (hp !== undefined) u.hp = hp;
-  return u;
-}
-function makeCurrent(s, unit) {
-  const i = s.queue.indexOf(unit.id);
-  if (i > 0) s.queue = s.queue.slice(i).concat(s.queue.slice(0, i));
-  s.turnPos = 0;
-}
-function clearLog(s) { s.log = []; }
+import { createGame, buildQueue, pushLog } from "./state.js";
 
-export function applyShot(s, name) {
-  s.bannerT = 0; s.time = 1.35;
-  if (name === 'cover') {
-    // Mid-battle: Ivo the Archer is acting, forecast open on a Husk, move+attack overlays live.
-    place(s, 'Bram', 4, 4, 24); place(s, 'Sella', 4, 3, 26); place(s, 'Ivo', 5, 5, 22);
-    place(s, 'Mira', 3, 3, 20); place(s, 'Tomas', 4, 6, 21);
-    const husks = s.units.filter(u => u.name === 'Husk');
-    husks[0].x = 8; husks[0].y = 5; husks[0].px = 8; husks[0].py = 5; husks[0].hp = 7;
-    husks[1].x = 7; husks[1].y = 3; husks[1].px = 7; husks[1].py = 3; husks[1].hp = 24;
-    husks[2].x = 8; husks[2].y = 6; husks[2].px = 8; husks[2].py = 6;
-    place(s, 'Shade', 7, 2, 18);
-    const spitters = s.units.filter(u => u.name === 'Spitter');
-    spitters[0].x = 9; spitters[0].y = 5; spitters[0].px = 9; spitters[0].py = 5;
-    spitters[1].x = 10; spitters[1].y = 7; spitters[1].px = 10; spitters[1].py = 7;
-    s.round = 3; s.kills = 1;
-    makeCurrent(s, s.units.find(u => u.name === 'Ivo'));
-    clearLog(s);
-    log(s, 'Sella skewers the Husk for 9 — Charge bonus!', 'gold');
-    log(s, 'Shade misses Bram — Pinewood cover (needed 76%).', 'dim');
-    log(s, 'Tomas mends Bram for 14 HP.', 'good');
-    log(s, 'Round 3 — Ivo to act. The bridge is ours to hold.');
-    s.floaters.push({ x: 8, y: 5, text: '-9', color: '#fca5a5', t: 0.25, big: false });
-    return { hover: { x: 8, y: 5 }, cursor: { x: 8, y: 5 } };
+function place(state, name, x, y, hp) {
+  const unit = state.units.find((u) => u.name === name);
+  if (!unit) throw new Error("shot pose: no unit " + name);
+  unit.x = x;
+  unit.y = y;
+  if (hp !== undefined) unit.hp = hp;
+  return unit;
+}
+
+function rotateQueueTo(state, unit) {
+  state.queue = buildQueue(state);
+  const idx = state.queue.indexOf(unit.uid);
+  state.queue = state.queue.slice(idx).concat(state.queue.slice(0, idx));
+}
+
+// Chapter 1: Bram the archer, already advanced to the bridge approach,
+// lining up a lethal shot on a wounded husk across the river.
+function poseCover() {
+  const state = createGame(0, null);
+  state.round = 3;
+  place(state, "Rowan", 5, 4, 27);
+  place(state, "Sella", 4, 3, 28);
+  const bram = place(state, "Bram", 4, 4, 24);
+  place(state, "Mira", 3, 5, 19);
+  place(state, "Odile", 4, 5, 30);
+  const husk = place(state, "Ash Husk A", 7, 4, 6);
+  place(state, "Ash Husk B", 8, 5, 22);
+  place(state, "Cinder Spitter A", 10, 4, 18);
+  place(state, "Ash Husk C", 8, 3, 15);
+  place(state, "Smoke Shade A", 9, 6, 20);
+  place(state, "Cinder Brute A", 10, 6, 35);
+  place(state, "Ash Husk D", 9, 4, 18);
+  place(state, "Smoke Shade B", 10, 2, 20);
+  state.foesFelled = 0;
+  state.log = [];
+  pushLog(state, "Rowan strikes Ash Husk A for 8.", "good");
+  pushLog(state, "Smoke Shade A misses Sella — Pinewood cover (needed 74%).", "good");
+  pushLog(state, "Mira burns Ash Husk C for 9. It catches fire!", "good");
+  pushLog(state, "Bram to act — a wounded husk is in range.", "info");
+  rotateQueueTo(state, bram);
+  return { state, hover: { x: husk.x, y: husk.y }, abilityMode: false };
+}
+
+// Chapter 2: Mira aiming a Fireball cross over foes clustered before the
+// Lantern Fort, its brute still holding the gate.
+function poseAbility() {
+  const state = createGame(1, null);
+  state.round = 4;
+  place(state, "Rowan", 6, 5, 24);
+  place(state, "Sella", 5, 3, 21);
+  place(state, "Bram", 4, 6, 24);
+  const mira = place(state, "Mira", 6, 4, 22);
+  place(state, "Odile", 5, 5, 26);
+  place(state, "Ash Husk A", 9, 4, 17);
+  place(state, "Cinder Spitter A", 8, 3, 18);
+  place(state, "Smoke Shade A", 7, 6, 14);
+  place(state, "Ash Husk B", 8, 5, 22);
+  place(state, "Cinder Brute A", 10, 4, 31);
+  place(state, "Cinder Spitter B", 9, 7, 12);
+  place(state, "Ash Husk C", 7, 3, 22);
+  place(state, "Smoke Shade B", 6, 6, 20);
+  place(state, "Cinder Spitter C", 7, 1, 16);
+  state.log = [];
+  pushLog(state, "Sella skewers Ash Husk C for 7.", "good");
+  pushLog(state, "Cinder Brute A holds the Lantern Fort (+3 DEF).", "bad");
+  pushLog(state, "Mira raises her Emberstaff — Fireball ready.", "info");
+  rotateQueueTo(state, mira);
+  return { state, hover: { x: 8, y: 4 }, abilityMode: true };
+}
+
+// Chapter 3: Rowan face to face with The Ashlord on ember ground, the
+// forecast pricing the counterattack before he commits.
+function poseBoss() {
+  const state = createGame(2, { rowan: { hp: 6, atk: 2, level: 3 } });
+  state.round = 5;
+  const rowan = place(state, "Rowan", 5, 4, 31);
+  place(state, "Sella", 4, 3, 25);
+  place(state, "Bram", 3, 6, 20);
+  place(state, "Mira", 3, 5, 22);
+  place(state, "Odile", 4, 5, 28);
+  const ashlord = place(state, "The Ashlord", 6, 4, 38);
+  place(state, "Cinder Brute A", 8, 3, 30);
+  place(state, "Smoke Shade A", 8, 5, 20);
+  place(state, "Cinder Spitter A", 10, 2, 18);
+  place(state, "Cinder Spitter B", 10, 6, 9);
+  place(state, "Ash Husk A", 7, 3, 22);
+  place(state, "Ash Husk B", 7, 5, 13);
+  place(state, "Smoke Shade B", 6, 7, 20);
+  state.foesFelled = 0;
+  state.log = [];
+  pushLog(state, "Bram riddles Cinder Spitter B for 8.", "good");
+  pushLog(state, "The Ashlord advances onto ember ground.", "bad");
+  pushLog(state, "Rowan to act — the counterattack is priced below.", "info");
+  rotateQueueTo(state, rowan);
+  return { state, hover: { x: ashlord.x, y: ashlord.y }, abilityMode: false };
+}
+
+// Chapter-clear overlay over the won river crossing.
+function poseVictory() {
+  const state = createGame(0, null);
+  state.round = 6;
+  place(state, "Rowan", 8, 4, 22);
+  place(state, "Sella", 9, 3, 18);
+  place(state, "Bram", 7, 5, 24);
+  place(state, "Mira", 7, 3, 15);
+  place(state, "Odile", 8, 5, 26);
+  for (const unit of state.units) {
+    if (unit.side === "enemy") { unit.alive = false; unit.hp = 0; }
   }
-  if (name === 'ability') {
-    // Chapter 2: Mira targets a Fireball cross over a clustered guard at the fort.
-    place(s, 'Bram', 4, 4, 27); place(s, 'Sella', 5, 3, 22); place(s, 'Ivo', 3, 6, 19);
-    place(s, 'Mira', 5, 5, 20); place(s, 'Tomas', 4, 6, 24);
-    place(s, 'Brute', 8, 4, 34);
-    const husks = s.units.filter(u => u.name === 'Husk');
-    husks[0].x = 8; husks[0].y = 3; husks[0].px = 8; husks[0].py = 3; husks[0].hp = 18;
-    husks[1].x = 7; husks[1].y = 4; husks[1].px = 7; husks[1].py = 4; husks[1].hp = 24;
-    husks[2].x = 9; husks[2].y = 7; husks[2].px = 9; husks[2].py = 7;
-    place(s, 'Shade', 7, 6, 12);
-    const spitters = s.units.filter(u => u.name === 'Spitter');
-    spitters[0].x = 10; spitters[0].y = 1; spitters[0].px = 10; spitters[0].py = 1;
-    spitters[1].x = 11; spitters[1].y = 6; spitters[1].px = 11; spitters[1].py = 6;
-    s.round = 4; s.kills = 2;
-    makeCurrent(s, s.units.find(u => u.name === 'Mira'));
-    clearLog(s);
-    log(s, 'Mira readies Fireball — the guard is clustered!', 'gold');
-    log(s, 'Bram cleaves two Husks for 6 and 7.', 'good');
-    log(s, 'Spitter misses Sella — High Hill evade (needed 76%).', 'dim');
-    return { mode: 'ability', hover: { x: 8, y: 4 }, cursor: { x: 8, y: 4 } };
-  }
-  if (name === 'boss') {
-    // Chapter 3: Bram faces the Ashlord, forecast open, counterattack priced in.
-    const bram = place(s, 'Bram', 7, 4, 26); bram.level = 3; bram.atk += 2; bram.maxHp += 6; bram.hp = 30; place(s, 'Sella', 6, 3, 24); place(s, 'Ivo', 5, 6, 22);
-    place(s, 'Mira', 5, 3, 17); place(s, 'Tomas', 6, 5, 24);
-    place(s, 'The Ashlord', 8, 4, 41);
-    const brutes = s.units.filter(u => u.name === 'Brute');
-    brutes[0].x = 8; brutes[0].y = 2; brutes[0].px = 8; brutes[0].py = 2; brutes[0].hp = 31;
-    brutes[1].x = 9; brutes[1].y = 6; brutes[1].px = 9; brutes[1].py = 6;
-    const shades = s.units.filter(u => u.name === 'Shade');
-    shades[0].x = 7; shades[0].y = 1; shades[0].px = 7; shades[0].py = 1;
-    shades[1].x = 9; shades[1].y = 7; shades[1].px = 9; shades[1].py = 7; shades[1].hp = 9;
-    place(s, 'Spitter', 11, 4, 18); place(s, 'Husk', 6, 7, 15);
-    s.round = 5; s.kills = 3;
-    makeCurrent(s, s.units.find(u => u.name === 'Bram'));
-    clearLog(s);
-    log(s, 'The Ashlord burns Tomas for 3 on ember ground.', 'bad');
-    log(s, 'Ivo crits the Shade for 16!', 'gold');
-    log(s, 'Bram steps up. The forecast says: survivable.', 'good');
-    s.floaters.push({ x: 9, y: 7, text: '-16', color: '#fbbf24', t: 0.3, big: true });
-    return { hover: { x: 8, y: 4 }, cursor: { x: 8, y: 4 } };
-  }
-  if (name === 'victory') {
-    place(s, 'Bram', 7, 4, 19); place(s, 'Sella', 8, 3, 22); place(s, 'Ivo', 6, 5, 22);
-    place(s, 'Mira', 6, 3, 14); place(s, 'Tomas', 7, 6, 24);
-    for (const u of s.units) if (u.side === 'enemy') { u.dead = true; u.hp = 0; }
-    s.round = 6; s.kills = 6;
-    s.result = 'victory';
-    s.resultText = 'The meadow is quiet. Every hero gained a level — on to the Lantern Fort.';
-    clearLog(s);
-    log(s, 'The last Husk falls. Chapter clear!', 'gold');
-    log(s, 'All surviving heroes level up: +3 HP, +1 ATK.', 'good');
-    return {};
-  }
-  return {};
+  state.foesFelled = 8;
+  state.over = "victory";
+  state.log = [];
+  pushLog(state, "Victory! The crossing is yours.", "good");
+  state.queue = buildQueue(state);
+  return {
+    state,
+    hover: null,
+    abilityMode: false,
+    overlay: {
+      kind: "victory",
+      title: "Chapter Clear!",
+      message: state.chapter.winText +
+        " Surviving heroes level up: +3 HP, +1 ATK.",
+      buttonLabel: "Next Chapter →",
+    },
+  };
+}
+
+export function poseShot(name) {
+  if (name === "cover") return poseCover();
+  if (name === "ability") return poseAbility();
+  if (name === "boss") return poseBoss();
+  if (name === "victory") return poseVictory();
+  return null;
 }

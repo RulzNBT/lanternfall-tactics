@@ -1,222 +1,519 @@
-// main.js — game loop, turn flow, input. One job: wire state, combat, AI and rendering together.
-import { BOARD_X, BOARD_Y, TILE, COLS, ROWS, CLASSES } from './config.js';
-import { createChapter, currentUnit, moveRange, pathTo, attackTilesFrom, canHitFrom,
-  unitAt, alive, log, rebuildQueue, terrainAt } from './state.js';
-import { resolveAttack, useAbility, abilityTiles, startOfTurn } from './combat.js';
-import { planEnemyTurn } from './ai.js';
-import { render, getButtons, RESULT_BUTTON } from './render.js';
-import { sfx, toggleMute, isMuted, startMusic } from './audio.js';
-import { applyShot } from './shots.js';
+// Lanternfall Tactics — entry point. Input (mouse + keyboard), the turn
+// flow, movement/strike animation, enemy turns, chapter progression and
+// the deterministic screenshot poses.
 
-const canvas = document.getElementById('game');
-const ctx = canvas.getContext('2d');
+import {
+  TILE, BOARD_X, BOARD_Y, COLS, ROWS, classOf, tileKey, manhattan, inBoard,
+} from "./config.js";
+import {
+  createGame, currentUnit, unitById, unitAt, reachableTiles, pathTo,
+  attackTiles, canHitFrom, startOfTurn, checkEnd, pushLog, buildQueue,
+  terrainAt,
+} from "./state.js";
+import {
+  forecast, resolveAttack, resolveAbility, abilityArea, abilityTargetLegal,
+  abilityTargetKind, chargeBonus,
+} from "./combat.js";
+import { chooseAction } from "./ai.js";
+import { draw, layoutButtons } from "./render.js";
+import { sfx, toggleMute, isMuted, unlockAudio } from "./audio.js";
+import { poseShot } from "./shots.js";
+
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+
 const params = new URLSearchParams(location.search);
-const shotName = params.get('shot');
-const shotChapter = { cover: 0, ability: 1, boss: 2, victory: 0 }[shotName] ?? 0;
+const shotName = params.get("shot");
 
-let s = createChapter(shotChapter);
-let mode = 'move';           // move -> action | ability targeting
-let hover = null;
-let enemyTimer = null;
-let levels = {};
+let state;
+let carry = {}; // heroId -> {hp, atk, level} level-up bonuses
+let chapterStartCarry = {};
+let flowToken = 0;
 
-if (shotName) {
-  const pose = applyShot(s, shotName);
-  if (pose.mode) mode = pose.mode;
-  if (pose.hover) hover = pose.hover;
-  if (pose.cursor) s.cursor = pose.cursor;
+const ui = {
+  time: 1000,
+  frozen: false,
+  phase: "player", // player | enemy | anim | over
+  cursor: { x: 0, y: 0 },
+  hoverTile: null,
+  inspectUnit: null,
+  abilityMode: false,
+  reachable: null,
+  attackTiles: [],
+  hittable: [],
+  abilityTiles: [],
+  pathPreview: [],
+  forecastInfo: null,
+  floaters: [],
+  unitAnim: {},
+  banner: null,
+  overlay: null,
+  overlayButton: null,
+  buttons: [],
+  undoSnapshot: null,
+  muted: false,
+};
+
+function later(ms, fn) {
+  const token = flowToken;
+  setTimeout(() => { if (token === flowToken) fn(); }, ms);
 }
 
-function computeView() {
-  const u = currentUnit(s);
-  const view = { focusUnit: u };
-  if (!u || u.side !== 'player' || s.result) return view;
-  if (mode === 'ability' && hover) view.abilityTiles = abilityTiles(s, u, hover.x, hover.y);
-  if (mode === 'move') {
-    view.moveTiles = moveRange(s, u);
-    if (hover && view.moveTiles.has(hover.x + ',' + hover.y))
-      view.path = pathTo(view.moveTiles, hover.x, hover.y);
+function addFloaters(events) {
+  for (const event of events) {
+    const color = event.crit ? "#ffd66e"
+      : event.label === "MISS" ? "#cfd8dc"
+      : event.label === "FALLEN" ? "#ff8a7a"
+      : event.amount > 0 ? "#7fd08a" : "#ffffff";
+    ui.floaters.push({
+      x: event.unit.x, y: event.unit.y, label: event.label,
+      color, crit: !!event.crit, t: 0,
+    });
+    if (event.crit) sfx.crit();
+    else if (event.label === "MISS") sfx.miss();
+    else if (event.label === "FALLEN") sfx.fall();
+    else if (event.amount > 0) sfx.heal();
+    else if (event.amount < 0) sfx.hit();
   }
-  view.attackTiles = attackTilesFrom(s, u, u.x, u.y);
-  if (hover) {
-    const target = unitAt(s, hover.x, hover.y);
-    if (target && target.side === 'enemy' && canHitFrom(s, u, u.x, u.y, target))
-      view.forecastTarget = target;
-  }
-  return view;
 }
 
-function checkResult() {
-  if (s.result) return true;
-  const heroes = alive(s, 'player'), foes = alive(s, 'enemy');
-  const bossDead = s.kind === 'boss' && !foes.some(u => u.cls === 'ashlord');
-  const seized = s.kind === 'seize' && heroes.some(u => terrainAt(s, u.x, u.y).fort);
-  if (!heroes.length) {
-    s.result = 'defeat'; s.resultText = 'The ash takes the field. Reposition, use cover, and try again.';
-    sfx('defeat'); return true;
+// Best tile to strike `foe` from: reachable, in weapon range, preferring
+// cover then the shortest walk. Null when the foe cannot be struck at all.
+function bestStrikeTile(unit, foe) {
+  if (canHitFrom(state, unit, unit.x, unit.y, foe)) {
+    return { x: unit.x, y: unit.y, cost: 0 };
   }
-  if (!foes.length || bossDead || seized) {
-    s.result = s.chapter === 2 ? 'campaign' : 'victory';
-    s.resultText = seized ? 'A hero stands on the Lantern Fort — the light holds!'
-      : bossDead ? 'The Crown of Cinders shatters. Dawn returns to the valley.'
-      : 'Every ash creature is defeated. The way onward is open.';
-    for (const h of heroes) levels[h.name] = (levels[h.name] || 1) + 1;
-    log(s, 'Victory! Surviving heroes level up.', 'gold');
-    sfx('victory'); return true;
+  if (unit.hasMoved || !ui.reachable) return null;
+  let best = null;
+  for (const tile of ui.reachable.values()) {
+    if (!canHitFrom(state, unit, tile.x, tile.y, foe)) continue;
+    const terrain = terrainAt(state, tile.x, tile.y);
+    const score = terrain.def * 3 + terrain.evade * 0.1 - tile.cost;
+    if (!best || score > best.score) best = { x: tile.x, y: tile.y, cost: tile.cost, score };
   }
-  return false;
+  return best;
+}
+
+function refreshDerived() {
+  const unit = currentUnit(state);
+  ui.reachable = null;
+  ui.attackTiles = [];
+  ui.hittable = [];
+  ui.abilityTiles = [];
+  ui.abilityInfo = null;
+  ui.pathPreview = [];
+  ui.forecastInfo = null;
+  ui.inspectUnit = null;
+  if (ui.hoverTile) {
+    ui.inspectUnit = unitAt(state, ui.hoverTile.x, ui.hoverTile.y);
+  }
+  if (!unit || state.over) {
+    ui.buttons = layoutButtons(state, ui);
+    return;
+  }
+  if (unit.side === "hero" && ui.phase === "player") {
+    if (!unit.hasMoved) ui.reachable = reachableTiles(state, unit);
+    ui.attackTiles = attackTiles(state, unit, unit.x, unit.y);
+    ui.hittable = state.units.filter((u) => u.alive && u.side === "enemy" &&
+      bestStrikeTile(unit, u));
+    if (ui.abilityMode && ui.hoverTile) {
+      ui.abilityTiles = abilityArea(state, unit, ui.hoverTile.x, ui.hoverTile.y);
+      const caught = ui.abilityTiles
+        .map((t) => unitAt(state, t.x, t.y))
+        .filter((u) => u && u.side !== unit.side);
+      ui.abilityInfo = {
+        unit,
+        ability: classOf(unit).ability,
+        caught,
+        legal: abilityTargetLegal(state, unit, ui.hoverTile.x, ui.hoverTile.y),
+      };
+    }
+    if (ui.hoverTile && !ui.abilityMode) {
+      const foe = unitAt(state, ui.hoverTile.x, ui.hoverTile.y);
+      if (foe && foe.side === "enemy") {
+        const tile = bestStrikeTile(unit, foe);
+        if (tile) {
+          const moved = tile.x !== unit.x || tile.y !== unit.y;
+          ui.forecastInfo = {
+            attacker: unit, defender: foe,
+            fc: forecast(state, unit, foe, tile.x, tile.y,
+              { flatBonus: chargeBonus(unit) }),
+            moveNote: moved ? "Move + strike: " + unit.name + " advances into range first." : null,
+          };
+          if (moved && ui.reachable) {
+            ui.pathPreview = pathTo(ui.reachable, tile.x, tile.y);
+          }
+        }
+      } else if (ui.reachable && ui.reachable.has(tileKey(ui.hoverTile.x, ui.hoverTile.y))) {
+        ui.pathPreview = pathTo(ui.reachable, ui.hoverTile.x, ui.hoverTile.y);
+      }
+    }
+  }
+  ui.buttons = layoutButtons(state, ui);
+}
+
+function animateMove(unit, path, done) {
+  if (!path || path.length < 2) { done(); return; }
+  ui.phase = "anim";
+  const started = performance.now();
+  const perTile = 95;
+  const total = (path.length - 1) * perTile;
+  const token = flowToken;
+  function step(now) {
+    if (token !== flowToken) return;
+    const elapsed = now - started;
+    const progress = Math.min(1, elapsed / total);
+    const segment = Math.min(path.length - 2, Math.floor(progress * (path.length - 1)));
+    const local = progress * (path.length - 1) - segment;
+    const a = path[segment], b = path[segment + 1];
+    ui.unitAnim[unit.uid] = {
+      x: a.x + (b.x - a.x) * local,
+      y: a.y + (b.y - a.y) * local,
+      flash: 0,
+    };
+    if (progress < 1) requestAnimationFrame(step);
+    else {
+      delete ui.unitAnim[unit.uid];
+      done();
+    }
+  }
+  requestAnimationFrame(step);
+}
+
+function moveUnitTo(unit, tile, done) {
+  const reachable = reachableTiles(state, unit);
+  const path = pathTo(reachable, tile.x, tile.y);
+  unit.movedTiles = Math.max(0, path.length - 1);
+  sfx.move();
+  animateMove(unit, path, () => {
+    unit.x = tile.x;
+    unit.y = tile.y;
+    unit.hasMoved = true;
+    done();
+  });
+}
+
+function showOverlay() {
+  ui.phase = "over";
+  if (state.over === "defeat") {
+    sfx.defeat();
+    ui.overlay = {
+      kind: "defeat", title: "The Lanterns Fade",
+      message: "Your band has fallen. The valley keeps its embers a little longer — try again, Warden.",
+      buttonLabel: "Retry Chapter",
+    };
+  } else if (state.chapterIndex >= 2) {
+    sfx.victory();
+    ui.overlay = {
+      kind: "victory", title: "Campaign Complete!",
+      message: state.chapter.winText + " Every lantern in the valley burns again.",
+      buttonLabel: "Play Again",
+    };
+  } else {
+    sfx.victory();
+    ui.overlay = {
+      kind: "victory", title: "Chapter Clear!",
+      message: state.chapter.winText + " Surviving heroes level up: +3 HP, +1 ATK.",
+      buttonLabel: "Next Chapter →",
+    };
+  }
 }
 
 function endTurn() {
-  if (checkResult()) return;
-  s.turnPos++; s.movedFrom = null; mode = 'move'; hover = null;
-  let u = currentUnit(s);
-  if (!u) {
-    s.round++; rebuildQueue(s);
-    log(s, `— Round ${s.round} —`, 'gold'); sfx('turn');
-    u = currentUnit(s);
+  const unit = currentUnit(state);
+  if (unit && unit.side === "hero") {
+    const win = state.chapter.win;
+    if (win.kind === "seize" && unit.x === win.x && unit.y === win.y) {
+      unit.seized = true;
+      pushLog(state, unit.name + " seizes the Lantern Fort!", "good");
+    }
   }
-  if (!u) return;
-  startOfTurn(s, u);
-  if (checkResult()) return;
-  s.cursor = { x: u.x, y: u.y };
-  if (u.side === 'enemy' && !shotName) {
-    enemyTimer = setTimeout(() => runEnemyTurn(u), 720);
-  } else if (u.side === 'player') {
-    log(s, `${u.name}'s turn (${CLASSES[u.cls].label}). Blue = move, red ring = strike.`);
+  ui.abilityMode = false;
+  ui.undoSnapshot = null;
+  checkEnd(state);
+  if (state.over) { showOverlay(); return; }
+  state.queue.shift();
+  beginTurn();
+}
+
+function beginTurn() {
+  let unit = currentUnit(state);
+  if (!unit) {
+    state.round += 1;
+    state.queue = buildQueue(state);
+    pushLog(state, "— Round " + state.round + " —", "info");
+    unit = currentUnit(state);
+  }
+  if (!unit || state.over) { if (state.over) showOverlay(); return; }
+  const events = startOfTurn(state, unit);
+  addFloaters(events);
+  if (state.over) { showOverlay(); return; }
+  if (!unit.alive) { state.queue.shift(); beginTurn(); return; }
+  ui.cursor = { x: unit.x, y: unit.y };
+  if (unit.side === "hero") {
+    ui.phase = "player";
+    sfx.turn();
+  } else {
+    ui.phase = "enemy";
+    later(620, () => enemyAct(unit));
   }
 }
 
-function runEnemyTurn(u) {
-  if (s.result || u.dead) { endTurn(); return; }
-  const plan = planEnemyTurn(s, u);
-  u.movedTiles = Math.abs(plan.x - u.x) + Math.abs(plan.y - u.y);
-  u.x = plan.x; u.y = plan.y; sfx('move');
-  setTimeout(() => {
-    if (plan.target && !plan.target.dead && canHitFrom(s, u, u.x, u.y, plan.target)) {
-      log(s, `${u.name} attacks ${plan.target.name}!`, 'bad');
-      resolveAttack(s, u, plan.target);
-    } else log(s, `${u.name} advances through the ash.`, 'dim');
-    setTimeout(endTurn, 620);
-  }, 460);
+function enemyAct(unit) {
+  if (!unit.alive || state.over) { endTurn(); return; }
+  const action = chooseAction(state, unit);
+  const finish = () => {
+    const target = action.targetUid ? unitById(state, action.targetUid) : null;
+    if (target && target.alive && canHitFrom(state, unit, unit.x, unit.y, target)) {
+      later(260, () => {
+        addFloaters(resolveAttack(state, unit, target, {}));
+        later(640, endTurn);
+      });
+    } else {
+      if (action.moveTo.x === unit.x && action.moveTo.y === unit.y) {
+        pushLog(state, unit.name + " waits, watching.", "info");
+      }
+      later(380, endTurn);
+    }
+  };
+  if (action.moveTo.x !== unit.x || action.moveTo.y !== unit.y) {
+    moveUnitTo(unit, action.moveTo, finish);
+  } else finish();
 }
 
-function playerMoveTo(x, y) {
-  const u = currentUnit(s);
-  const range = moveRange(s, u);
-  const tile = range.get(x + ',' + y);
-  if (!tile) return false;
-  s.movedFrom = { x: u.x, y: u.y };
-  u.movedTiles = pathTo(range, x, y).length - 1;
-  u.x = x; u.y = y; mode = 'action'; sfx('move');
-  log(s, `${u.name} moves to ${terrainAt(s, x, y).name}. Strike, use ${CLASSES[u.cls].ability.name}, or Wait.`);
-  if (checkResult()) return true;   // seizing the fort ends it at once
+function heroStrike(foe) {
+  const unit = currentUnit(state);
+  const tile = bestStrikeTile(unit, foe);
+  if (!tile) return;
+  const strike = () => {
+    ui.phase = "anim";
+    addFloaters(resolveAttack(state, unit, foe,
+      { flatBonus: chargeBonus(unit) }));
+    later(720, endTurn);
+  };
+  if (tile.x !== unit.x || tile.y !== unit.y) {
+    ui.undoSnapshot = { x: unit.x, y: unit.y };
+    moveUnitTo(unit, tile, strike);
+  } else strike();
+}
+
+function heroAbilityAt(tx, ty) {
+  const unit = currentUnit(state);
+  if (!abilityTargetLegal(state, unit, tx, ty)) return false;
+  ui.abilityMode = false;
+  ui.phase = "anim";
+  sfx.ability();
+  addFloaters(resolveAbility(state, unit, tx, ty));
+  later(780, endTurn);
   return true;
 }
 
-function handleTileClick(x, y) {
-  const u = currentUnit(s);
-  if (!u || u.side !== 'player' || s.result) return;
-  s.cursor = { x, y };
-  const target = unitAt(s, x, y);
-  if (mode === 'ability') {
-    const ab = CLASSES[u.cls].ability;
-    const inRange = u.cls === 'vanguard' || u.cls === 'lancer'
-      || (Math.abs(x - u.x) + Math.abs(y - u.y) >= 1 && Math.abs(x - u.x) + Math.abs(y - u.y) <= 3);
-    if (inRange) { useAbility(s, u, x, y); mode = 'move'; setTimeout(endTurn, 520); }
-    else log(s, `${ab.name} cannot reach there.`, 'dim');
-    return;
-  }
-  if (target && target.side === 'enemy' && canHitFrom(s, u, u.x, u.y, target)) {
-    resolveAttack(s, u, target);
-    setTimeout(endTurn, 620);
-    return;
-  }
-  if (mode === 'move' && playerMoveTo(x, y)) return;
-  if (target) sfx('select');
-}
-
-function handleButton(id) {
-  const u = currentUnit(s);
-  if (id === 'mute') { s.muted = toggleMute(); return; }
-  if (id === 'restart') { const ch = s.chapter; s = createChapter(ch, levels); mode = 'move'; hover = null; return; }
-  if (!u || u.side !== 'player' || s.result) return;
-  if (id === 'ability' && u.cd === 0) {
-    if (u.cls === 'vanguard') { useAbility(s, u, u.x, u.y); setTimeout(endTurn, 520); }
-    else { mode = mode === 'ability' ? (s.movedFrom ? 'action' : 'move') : 'ability';
-      log(s, `Target ${CLASSES[u.cls].ability.name}: ${CLASSES[u.cls].ability.desc}`, 'gold'); sfx('select'); }
-  }
-  if (id === 'wait') { log(s, `${u.name} waits, watching the ash.`); endTurn(); }
-  if (id === 'undo' && s.movedFrom) {
-    u.x = s.movedFrom.x; u.y = s.movedFrom.y; u.movedTiles = 0; s.movedFrom = null; mode = 'move'; sfx('select');
-  }
+function startChapter(index, keepCarry) {
+  flowToken += 1;
+  if (!keepCarry) carry = {};
+  chapterStartCarry = JSON.parse(JSON.stringify(carry));
+  state = createGame(index, carry);
+  ui.overlay = null;
+  ui.abilityMode = false;
+  ui.undoSnapshot = null;
+  ui.floaters = [];
+  ui.unitAnim = {};
+  ui.hoverTile = null;
+  ui.banner = { t: 0 };
+  ui.phase = "player";
+  const unit = currentUnit(state);
+  if (unit) ui.cursor = { x: unit.x, y: unit.y };
+  later(1500, () => beginTurn());
 }
 
 function nextChapter() {
-  if (s.result === 'campaign') { levels = {}; s = createChapter(0); }
-  else if (s.result === 'victory') s = createChapter(s.chapter + 1, levels);
-  else s = createChapter(s.chapter, levels);
-  mode = 'move'; hover = null;
-}
-
-canvas.addEventListener('pointermove', e => {
-  const r = canvas.getBoundingClientRect();
-  const mx = (e.clientX - r.left) * 1280 / r.width, my = (e.clientY - r.top) * 720 / r.height;
-  const tx = Math.floor((mx - BOARD_X) / TILE), ty = Math.floor((my - BOARD_Y) / TILE);
-  hover = (tx >= 0 && ty >= 0 && tx < COLS && ty < ROWS) ? { x: tx, y: ty } : null;
-  if (hover) s.cursor = hover;
-});
-canvas.addEventListener('click', e => {
-  startMusic();
-  const r = canvas.getBoundingClientRect();
-  const mx = (e.clientX - r.left) * 1280 / r.width, my = (e.clientY - r.top) * 720 / r.height;
-  if (s.result && mx >= RESULT_BUTTON.x && mx <= RESULT_BUTTON.x + RESULT_BUTTON.w
-      && my >= RESULT_BUTTON.y && my <= RESULT_BUTTON.y + RESULT_BUTTON.h) { nextChapter(); return; }
-  for (const b of getButtons(s))
-    if (b.enabled && mx >= b.x && mx <= b.x + b.w && my >= b.y && my <= b.y + b.h) { handleButton(b.id); return; }
-  const tx = Math.floor((mx - BOARD_X) / TILE), ty = Math.floor((my - BOARD_Y) / TILE);
-  if (tx >= 0 && ty >= 0 && tx < COLS && ty < ROWS) { hover = { x: tx, y: ty }; handleTileClick(tx, ty); }
-});
-window.addEventListener('keydown', e => {
-  startMusic();
-  const k = e.key.toLowerCase();
-  if (['arrowup','arrowdown','arrowleft','arrowright',' '].includes(k)) e.preventDefault();
-  if (k === 'arrowup' || k === 'w') s.cursor.y = Math.max(0, s.cursor.y - 1);
-  else if (k === 'arrowdown' || k === 's') s.cursor.y = Math.min(ROWS - 1, s.cursor.y + 1);
-  else if (k === 'arrowleft' || k === 'a') s.cursor.x = Math.max(0, s.cursor.x - 1);
-  else if (k === 'arrowright' || k === 'd') s.cursor.x = Math.min(COLS - 1, s.cursor.x + 1);
-  else if (k === 'enter') { hover = { ...s.cursor }; handleTileClick(s.cursor.x, s.cursor.y); return; }
-  else if (k === ' ') { handleButton('wait'); return; }
-  else if (k === 'q') { handleButton('ability'); return; }
-  else if (k === 'escape') { mode = s.movedFrom ? 'action' : 'move'; return; }
-  else if (k === 'm') { handleButton('mute'); return; }
-  else if (k === 'tab') {
-    e.preventDefault();
-    const heroes = alive(s, 'player');
-    const i = heroes.findIndex(h => h.x === s.cursor.x && h.y === s.cursor.y);
-    const nxt = heroes[(i + 1) % heroes.length];
-    if (nxt) s.cursor = { x: nxt.x, y: nxt.y };
-  } else return;
-  hover = { ...s.cursor };
-});
-
-let last = performance.now();
-function frame(now) {
-  const dt = Math.min(0.05, (now - last) / 1000); last = now;
-  if (!shotName) {
-    s.time += dt;
-    if (s.bannerT > 0) s.bannerT -= dt;
-    if (s.shake > 0) s.shake = Math.max(0, s.shake - dt);
-    for (const u of s.units) {
-      u.px += (u.x - u.px) * Math.min(1, dt * 9);
-      u.py += (u.y - u.py) * Math.min(1, dt * 9);
-      if (u.flash > 0) u.flash -= dt;
-    }
-    for (const f of s.floaters) f.t += dt;
-    s.floaters = s.floaters.filter(f => f.t < 1.4);
+  // Survivors level up; the fallen return without the bonus.
+  for (const unit of state.units) {
+    if (unit.side !== "hero") continue;
+    const prev = carry[unit.heroId] || { hp: 0, atk: 0, level: 1 };
+    carry[unit.heroId] = unit.alive
+      ? { hp: prev.hp + 3, atk: prev.atk + 1, level: prev.level + 1 }
+      : prev;
   }
-  s.muted = isMuted();
-  render(ctx, s, computeView());
-  requestAnimationFrame(frame);
+  startChapter(state.chapterIndex + 1, true);
 }
-requestAnimationFrame(frame);
+
+function handleButton(id) {
+  unlockAudio();
+  const unit = currentUnit(state);
+  if (id === "sound") {
+    ui.muted = toggleMute();
+    return;
+  }
+  if (id === "restart") {
+    carry = JSON.parse(JSON.stringify(chapterStartCarry));
+    startChapter(state.chapterIndex, true);
+    return;
+  }
+  if (!unit || unit.side !== "hero" || ui.phase !== "player") return;
+  if (id === "wait") {
+    pushLog(state, unit.name + " waits.", "info");
+    sfx.select();
+    endTurn();
+  } else if (id === "undo" && ui.undoSnapshot) {
+    unit.x = ui.undoSnapshot.x;
+    unit.y = ui.undoSnapshot.y;
+    unit.hasMoved = false;
+    unit.movedTiles = 0;
+    ui.undoSnapshot = null;
+    sfx.select();
+  } else if (id === "ability" && unit.cooldown === 0) {
+    ui.abilityMode = !ui.abilityMode;
+    sfx.select();
+    if (ui.abilityMode) {
+      const ability = classOf(unit).ability;
+      pushLog(state, ability.name + ": " + ability.text, "info");
+      if (abilityTargetKind(unit) === "self") {
+        ui.hoverTile = { x: unit.x, y: unit.y };
+      }
+    }
+  }
+}
+
+function boardTileFromEvent(event) {
+  const rect = canvas.getBoundingClientRect();
+  const px = (event.clientX - rect.left) * (canvas.width / rect.width);
+  const py = (event.clientY - rect.top) * (canvas.height / rect.height);
+  const tx = Math.floor((px - BOARD_X) / TILE);
+  const ty = Math.floor((py - BOARD_Y) / TILE);
+  return { px, py, tile: inBoard(tx, ty) ? { x: tx, y: ty } : null };
+}
+
+canvas.addEventListener("mousemove", (event) => {
+  const { tile } = boardTileFromEvent(event);
+  ui.hoverTile = tile;
+  if (tile) ui.cursor = tile;
+});
+
+canvas.addEventListener("click", (event) => {
+  unlockAudio();
+  const { px, py, tile } = boardTileFromEvent(event);
+  if (ui.overlay && ui.overlayButton) {
+    const b = ui.overlayButton;
+    if (px >= b.x && px <= b.x + b.w && py >= b.y && py <= b.y + b.h) {
+      if (state.over === "defeat") {
+        carry = JSON.parse(JSON.stringify(chapterStartCarry));
+        startChapter(state.chapterIndex, true);
+      } else if (state.chapterIndex >= 2) {
+        startChapter(0, false);
+      } else nextChapter();
+    }
+    return;
+  }
+  for (const btn of ui.buttons) {
+    if (btn.enabled && px >= btn.x && px <= btn.x + btn.w &&
+        py >= btn.y && py <= btn.y + btn.h) {
+      handleButton(btn.id);
+      return;
+    }
+  }
+  if (!tile || ui.phase !== "player" || state.over) return;
+  const unit = currentUnit(state);
+  if (!unit || unit.side !== "hero") return;
+  ui.cursor = tile;
+  if (ui.abilityMode) {
+    if (abilityTargetKind(unit) === "self") heroAbilityAt(unit.x, unit.y);
+    else heroAbilityAt(tile.x, tile.y);
+    return;
+  }
+  const occupant = unitAt(state, tile.x, tile.y);
+  if (occupant && occupant.side === "enemy") {
+    heroStrike(occupant);
+    return;
+  }
+  if (!unit.hasMoved && ui.reachable &&
+      ui.reachable.has(tileKey(tile.x, tile.y)) &&
+      !(tile.x === unit.x && tile.y === unit.y)) {
+    ui.undoSnapshot = { x: unit.x, y: unit.y };
+    moveUnitTo(unit, tile, () => {
+      ui.phase = "player";
+      pushLog(state, unit.name + " moves. Strike, use an ability, or Wait.", "info");
+    });
+  }
+});
+
+window.addEventListener("keydown", (event) => {
+  unlockAudio();
+  const key = event.key.toLowerCase();
+  if (key === "m") { ui.muted = toggleMute(); return; }
+  if (ui.phase !== "player" || state.over) return;
+  const unit = currentUnit(state);
+  const moves = {
+    arrowup: [0, -1], w: [0, -1], arrowdown: [0, 1], s: [0, 1],
+    arrowleft: [-1, 0], a: [-1, 0], arrowright: [1, 0], d: [1, 0],
+  };
+  if (moves[key]) {
+    const [dx, dy] = moves[key];
+    ui.cursor = {
+      x: Math.max(0, Math.min(COLS - 1, ui.cursor.x + dx)),
+      y: Math.max(0, Math.min(ROWS - 1, ui.cursor.y + dy)),
+    };
+    ui.hoverTile = ui.cursor;
+    event.preventDefault();
+  } else if (key === "enter") {
+    const rect = canvas.getBoundingClientRect();
+    const cx = rect.left + (BOARD_X + ui.cursor.x * TILE + TILE / 2) *
+      (rect.width / canvas.width);
+    const cy = rect.top + (BOARD_Y + ui.cursor.y * TILE + TILE / 2) *
+      (rect.height / canvas.height);
+    canvas.dispatchEvent(new MouseEvent("click", { clientX: cx, clientY: cy }));
+  } else if (key === " ") {
+    event.preventDefault();
+    handleButton("wait");
+  } else if (key === "q") {
+    handleButton("ability");
+  } else if (key === "escape") {
+    ui.abilityMode = false;
+  } else if (key === "tab") {
+    event.preventDefault();
+    const heroes = state.units.filter((u) => u.alive && u.side === "hero");
+    const idx = heroes.findIndex((u) => u.x === ui.cursor.x && u.y === ui.cursor.y);
+    const next = heroes[(idx + 1) % heroes.length];
+    if (next) {
+      ui.cursor = { x: next.x, y: next.y };
+      ui.hoverTile = ui.cursor;
+      sfx.select();
+    }
+  }
+  void unit;
+});
+
+let lastTime = performance.now();
+function tick(now) {
+  const dt = Math.min(50, now - lastTime);
+  lastTime = now;
+  if (!ui.frozen) {
+    ui.time = now;
+    for (const floater of ui.floaters) floater.t += dt / 1150;
+    ui.floaters = ui.floaters.filter((f) => f.t < 1.15);
+    if (ui.banner) {
+      ui.banner.t += dt / 2600;
+      if (ui.banner.t > 1) ui.banner = null;
+    }
+  }
+  refreshDerived();
+  draw(ctx, state, ui);
+  requestAnimationFrame(tick);
+}
+
+// Boot: a posed screenshot scene, or chapter 1 with its banner.
+const pose = shotName ? poseShot(shotName) : null;
+if (pose) {
+  state = pose.state;
+  ui.frozen = true;
+  ui.time = 1000;
+  ui.phase = "player";
+  ui.hoverTile = pose.hover;
+  ui.abilityMode = pose.abilityMode;
+  ui.overlay = pose.overlay || null;
+  const unit = currentUnit(state);
+  ui.cursor = pose.hover || (unit ? { x: unit.x, y: unit.y } : { x: 0, y: 0 });
+} else {
+  startChapter(0, false);
+}
+requestAnimationFrame(tick);

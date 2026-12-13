@@ -5,18 +5,35 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Lanternfall Tactics — a turn-based tactics game</title>
 <style>
-  html, body { margin:0; padding:0; background:#070d1a; min-height:100vh; }
-  body { display:flex; align-items:center; justify-content:center;
-    background:radial-gradient(1100px 620px at 50% 32%, #16263f 0%, #070d1a 70%); }
-  #wrap { padding:10px; }
-  canvas { display:block; width:min(1280px, 98vw); height:auto; border-radius:14px;
-    box-shadow:0 24px 70px rgba(0,0,0,.65), 0 0 0 1px #2b3f63, 0 0 90px rgba(251,191,36,.08);
-    cursor:pointer; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: #0a171c;
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: "Segoe UI", system-ui, sans-serif;
+  }
+  #wrap { text-align: center; }
+  canvas {
+    display: block;
+    width: min(1280px, 100vw);
+    height: auto;
+    border-radius: 10px;
+    box-shadow: 0 18px 60px rgba(0, 0, 0, 0.55);
+    cursor: pointer;
+  }
+  p {
+    color: #a9b8a4;
+    font-size: 13px;
+    margin: 10px 0 4px;
+  }
 </style>
 </head>
 <body>
 <div id="wrap">
-  <canvas id="game" width="1280" height="720" aria-label="Lanternfall Tactics game board"></canvas>
+  <canvas id="game" width="1280" height="720"></canvas>
 </div>
 <script type="module" src="./src/main.js"></script>
 </body>
