@@ -33,7 +33,10 @@ function poseCover() {
   const husk = place(state, "Ash Husk A", 7, 4, 6);
   place(state, "Ash Husk B", 8, 5, 22);
   place(state, "Cinder Spitter A", 10, 4, 18);
-  place(state, "Ash Husk C", 8, 3, 15);
+  const huskC = place(state, "Ash Husk C", 8, 3, 15);
+  huskC.burnTurns = 2; // Mira's fireball, still smouldering (see log)
+  state.units.find((u) => u.name === "Mira").cooldown = 2;
+  state.units.find((u) => u.name === "Sella").cooldown = 1;
   place(state, "Smoke Shade A", 9, 6, 20);
   place(state, "Cinder Brute A", 10, 6, 35);
   place(state, "Ash Husk D", 9, 4, 18);
@@ -45,7 +48,11 @@ function poseCover() {
   pushLog(state, "Mira burns Ash Husk C for 9. It catches fire!", "good");
   pushLog(state, "Bram to act — a wounded husk is in range.", "info");
   rotateQueueTo(state, bram);
-  return { state, hover: { x: husk.x, y: husk.y }, abilityMode: false };
+  // Bram's arrow is mid-flight over the river; the forecast prices it.
+  return {
+    state, hover: { x: husk.x, y: husk.y }, abilityMode: false,
+    effects: [{ kind: "arrow", fromX: bram.x, fromY: bram.y, x: husk.x, y: husk.y, t: 0.74 }],
+  };
 }
 
 // Chapter 2: Mira aiming a Fireball cross over foes clustered before the
@@ -72,7 +79,11 @@ function poseAbility() {
   pushLog(state, "Cinder Brute A holds the Lantern Fort (+3 DEF).", "bad");
   pushLog(state, "Mira raises her Emberstaff — Fireball ready.", "info");
   rotateQueueTo(state, mira);
-  return { state, hover: { x: 8, y: 4 }, abilityMode: true };
+  // Ember charge swirling around Mira's staff while she aims the cross.
+  return {
+    state, hover: { x: 8, y: 4 }, abilityMode: true,
+    effects: [{ kind: "chargeup", x: mira.x, y: mira.y, t: 0.72, color: "#ffb35c" }],
+  };
 }
 
 // Chapter 3: Rowan face to face with The Ashlord on ember ground, the
@@ -86,6 +97,8 @@ function poseBoss() {
   place(state, "Mira", 3, 5, 22);
   place(state, "Odile", 4, 5, 28);
   const ashlord = place(state, "The Ashlord", 6, 4, 38);
+  ashlord.burnTurns = 1; // standing on ember ground
+  state.units.find((u) => u.name === "Mira").cooldown = 2;
   place(state, "Cinder Brute A", 8, 3, 30);
   place(state, "Smoke Shade A", 8, 5, 20);
   place(state, "Cinder Spitter A", 10, 2, 18);
@@ -99,7 +112,11 @@ function poseBoss() {
   pushLog(state, "The Ashlord advances onto ember ground.", "bad");
   pushLog(state, "Rowan to act — the counterattack is priced below.", "info");
   rotateQueueTo(state, rowan);
-  return { state, hover: { x: ashlord.x, y: ashlord.y }, abilityMode: false };
+  // Rowan's oathblade mid-slash; the forecast prices the counter.
+  return {
+    state, hover: { x: ashlord.x, y: ashlord.y }, abilityMode: false,
+    effects: [{ kind: "slash", x: ashlord.x, y: ashlord.y, t: 0.62, flip: false, color: "#ffe9b0" }],
+  };
 }
 
 // Chapter-clear overlay over the won river crossing.
@@ -107,7 +124,7 @@ function poseVictory() {
   const state = createGame(0, null);
   state.round = 6;
   place(state, "Rowan", 8, 4, 22);
-  place(state, "Sella", 9, 3, 18);
+  place(state, "Sella", 10, 3, 18);
   place(state, "Bram", 7, 5, 24);
   place(state, "Mira", 7, 3, 15);
   place(state, "Odile", 8, 5, 26);
@@ -123,6 +140,7 @@ function poseVictory() {
     state,
     hover: null,
     abilityMode: false,
+    effects: [{ kind: "lanternburst", x: 6, y: 4, t: 0.55 }],
     overlay: {
       kind: "victory",
       title: "Chapter Clear!",

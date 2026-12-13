@@ -144,10 +144,12 @@ export function reachableTiles(state, unit) {
       }
     }
   }
-  // Cannot end the move on top of another unit.
-  for (const [key, tile] of result) {
+  // A unit may path through an ally but cannot end its move there:
+  // flag occupied tiles instead of deleting them, which would break
+  // the prev chain of every path routed through that tile.
+  for (const tile of result.values()) {
     const occupant = unitAt(state, tile.x, tile.y);
-    if (occupant && occupant.uid !== unit.uid) result.delete(key);
+    tile.occupied = !!(occupant && occupant.uid !== unit.uid);
   }
   return result;
 }

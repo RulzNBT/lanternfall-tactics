@@ -45,6 +45,7 @@ const ui = {
   pathPreview: [],
   forecastInfo: null,
   floaters: [],
+  effects: [],
   unitAnim: {},
   banner: null,
   overlay: null,
@@ -77,6 +78,43 @@ function addFloaters(events) {
   }
 }
 
+// Combat effects: every strike and ability leaves a visible trace —
+// arrows and ember bolts arc, blades slash, abilities blast or mend.
+function spawnStrikeEffect(attacker, defender) {
+  const dist = manhattan(attacker.x, attacker.y, defender.x, defender.y);
+  const ranged = dist > 1 || attacker.cls === "archer" || attacker.cls === "spitter";
+  if (ranged) {
+    ui.effects.push({
+      kind: attacker.cls === "mage" || attacker.cls === "spitter" || attacker.cls === "warden"
+        ? "emberbolt" : "arrow",
+      fromX: attacker.x, fromY: attacker.y, x: defender.x, y: defender.y, t: 0,
+    });
+  } else {
+    ui.effects.push({
+      kind: "slash", x: defender.x, y: defender.y, t: 0,
+      flip: attacker.side === "enemy",
+      color: attacker.cls === "ashlord" ? "#ffb35c" : "#eaf2fa",
+    });
+  }
+  ui.unitAnim[defender.uid] = { x: defender.x, y: defender.y, flash: 1 };
+}
+
+function spawnAbilityEffect(unit, tx, ty) {
+  const id = classOf(unit).ability.id;
+  const tiles = abilityArea(state, unit, tx, ty);
+  if (id === "fireball") {
+    ui.effects.push({ kind: "fireball", fromX: unit.x, fromY: unit.y, x: tx, y: ty, tiles, t: 0 });
+  } else if (id === "volley") {
+    ui.effects.push({ kind: "volley", x: tx, y: ty, tiles, t: 0 });
+  } else if (id === "cleave") {
+    ui.effects.push({ kind: "cleave", x: unit.x, y: unit.y, t: 0 });
+  } else if (id === "skewer") {
+    ui.effects.push({ kind: "skewer", fromX: unit.x, fromY: unit.y, x: tx, y: ty, t: 0 });
+  } else if (id === "mend") {
+    ui.effects.push({ kind: "heal", x: tx, y: ty, t: 0 });
+  }
+}
+
 // Best tile to strike `foe` from: reachable, in weapon range, preferring
 // cover then the shortest walk. Null when the foe cannot be struck at all.
 function bestStrikeTile(unit, foe) {
@@ -86,6 +124,7 @@ function bestStrikeTile(unit, foe) {
   if (unit.hasMoved || !ui.reachable) return null;
   let best = null;
   for (const tile of ui.reachable.values()) {
+    if (tile.occupied) continue;
     if (!canHitFrom(state, unit, tile.x, tile.y, foe)) continue;
     const terrain = terrainAt(state, tile.x, tile.y);
     const score = terrain.def * 3 + terrain.evade * 0.1 - tile.cost;
@@ -144,7 +183,8 @@ function refreshDerived() {
             ui.pathPreview = pathTo(ui.reachable, tile.x, tile.y);
           }
         }
-      } else if (ui.reachable && ui.reachable.has(tileKey(ui.hoverTile.x, ui.hoverTile.y))) {
+      } else if (ui.reachable && ui.reachable.has(tileKey(ui.hoverTile.x, ui.hoverTile.y)) &&
+          !ui.reachable.get(tileKey(ui.hoverTile.x, ui.hoverTile.y)).occupied) {
         ui.pathPreview = pathTo(ui.reachable, ui.hoverTile.x, ui.hoverTile.y);
       }
     }
@@ -162,7 +202,7 @@ function animateMove(unit, path, done) {
   function step(now) {
     if (token !== flowToken) return;
     const elapsed = now - started;
-    const progress = Math.min(1, elapsed / total);
+    const progress = Math.max(0, Math.min(1, elapsed / total));
     const segment = Math.min(path.length - 2, Math.floor(progress * (path.length - 1)));
     const local = progress * (path.length - 1) - segment;
     const a = path[segment], b = path[segment + 1];
@@ -266,6 +306,7 @@ function enemyAct(unit) {
     const target = action.targetUid ? unitById(state, action.targetUid) : null;
     if (target && target.alive && canHitFrom(state, unit, unit.x, unit.y, target)) {
       later(260, () => {
+        spawnStrikeEffect(unit, target);
         addFloaters(resolveAttack(state, unit, target, {}));
         later(640, endTurn);
       });
@@ -287,6 +328,7 @@ function heroStrike(foe) {
   if (!tile) return;
   const strike = () => {
     ui.phase = "anim";
+    spawnStrikeEffect(unit, foe);
     addFloaters(resolveAttack(state, unit, foe,
       { flatBonus: chargeBonus(unit) }));
     later(720, endTurn);
@@ -303,6 +345,7 @@ function heroAbilityAt(tx, ty) {
   ui.abilityMode = false;
   ui.phase = "anim";
   sfx.ability();
+  spawnAbilityEffect(unit, tx, ty);
   addFloaters(resolveAbility(state, unit, tx, ty));
   later(780, endTurn);
   return true;
@@ -317,6 +360,7 @@ function startChapter(index, keepCarry) {
   ui.abilityMode = false;
   ui.undoSnapshot = null;
   ui.floaters = [];
+  ui.effects = [];
   ui.unitAnim = {};
   ui.hoverTile = null;
   ui.banner = { t: 0 };
@@ -426,6 +470,7 @@ canvas.addEventListener("click", (event) => {
     heroStrike(occupant);
     return;
   }
+  if (occupant) return; // cannot end a move on an ally
   if (!unit.hasMoved && ui.reachable &&
       ui.reachable.has(tileKey(tile.x, tile.y)) &&
       !(tile.x === unit.x && tile.y === unit.y)) {
@@ -491,6 +536,15 @@ function tick(now) {
     ui.time = now;
     for (const floater of ui.floaters) floater.t += dt / 1150;
     ui.floaters = ui.floaters.filter((f) => f.t < 1.15);
+    for (const effect of ui.effects) effect.t += dt / 680;
+    ui.effects = ui.effects.filter((e) => e.t < 1.05);
+    for (const uid of Object.keys(ui.unitAnim)) {
+      const anim = ui.unitAnim[uid];
+      if (anim.flash > 0) {
+        anim.flash = Math.max(0, anim.flash - dt / 260);
+        if (anim.flash === 0 && anim.x === Math.round(anim.x)) delete ui.unitAnim[uid];
+      }
+    }
     if (ui.banner) {
       ui.banner.t += dt / 2600;
       if (ui.banner.t > 1) ui.banner = null;
@@ -510,6 +564,8 @@ if (pose) {
   ui.phase = "player";
   ui.hoverTile = pose.hover;
   ui.abilityMode = pose.abilityMode;
+  ui.effects = pose.effects || [];
+  ui.floaters = pose.floaters || [];
   ui.overlay = pose.overlay || null;
   const unit = currentUnit(state);
   ui.cursor = pose.hover || (unit ? { x: unit.x, y: unit.y } : { x: 0, y: 0 });

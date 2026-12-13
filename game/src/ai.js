@@ -46,6 +46,7 @@ export function chooseAction(state, unit) {
 
   let best = null;
   for (const tile of reachable.values()) {
+    if (tile.occupied) continue;
     for (const foe of foes) {
       if (!canHitFrom(state, unit, tile.x, tile.y, foe)) continue;
       const score = scoreAttack(state, unit, tile, foe);
@@ -66,6 +67,7 @@ export function chooseAction(state, unit) {
   }
   let bestAdvance = null;
   for (const tile of reachable.values()) {
+    if (tile.occupied) continue;
     const dist = Math.min(...foes.map((f) => manhattan(tile.x, tile.y, f.x, f.y)));
     const terrain = terrainAt(state, tile.x, tile.y);
     let score = -dist * 3 + terrain.def * 1.4 + terrain.evade * 0.08;
