@@ -114,3 +114,23 @@ Not proven: 100x or 3x the strongest unseen entry — the board is
 blind; proven is the measured depth above vs the visible distribution
 (2.4x median missions/maps, 1.67x median classes, systems the median
 title does not claim at all).
+
+## Core-clarity pass (14 Dec 2026, branch; fishing lesson)
+The submitted build added systems around the tactics core; this pass
+adds none. It makes the core decision legible at thumbnail size and
+moves peripheral systems off the surface (all remain in code):
+- Board enlarged (tile 68 -> 71, board 852x639), units scaled up,
+  grid/checker contrast raised, HP pills enlarged.
+- Move overlay: saturated teal + white-ringed dots; attack tiles:
+  red fill + white-backed corner brackets; hittable foes: thick
+  white/red rings. Intent chips: white/red, drawn above all units.
+- Turn order: next 9 full-name chips + "+N more" (was 24 truncated).
+- Objective: win condition as one bold auto-fit line; detail second.
+  Heat meter hidden until ON FIRE actually changes damage (+2).
+- Forecast: DMG/HIT/CRIT enlarged, LETHAL badge, counter and combo
+  chips enlarged, decision hint; duplicate hit/crit header removed.
+- Log: 3 large entries (was 5 micro), depth claim + controls once,
+  micro-text footer removed; Sound/Restart slimmed.
+Depth numbers unchanged and still derived: 12 services, 10 chefs,
+10 foes, 13 terrains, 10 abilities. Verified: 4 fresh 1280x720
+screenshots inspected from disk, mechanic/AI simulation checks pass.

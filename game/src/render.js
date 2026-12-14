@@ -87,20 +87,20 @@ export function layoutButtons(state, ui) {
   const x = HUD_X + 12, w = HUD_W - 24;
   const buttons = [];
   buttons.push({
-    id: "ability", x, y: 462, w, h: 40,
+    id: "ability", x, y: 448, w, h: 42,
     label: ability ? "★ " + ability.name + (unit.cooldown > 0
       ? "  (ready in " + unit.cooldown + ")" : "  [Q]") : "★ Ability",
     enabled: !!(heroTurn && ability && unit.cooldown === 0),
     active: ui.abilityMode,
     ready: !!(ability && unit.cooldown === 0),
   });
-  buttons.push({ id: "wait", x, y: 508, w: (w - 8) / 2, h: 36,
+  buttons.push({ id: "wait", x, y: 496, w: (w - 8) / 2, h: 36,
     label: "Wait  [Space]", enabled: !!heroTurn });
-  buttons.push({ id: "undo", x: x + (w + 8) / 2, y: 508, w: (w - 8) / 2, h: 36,
+  buttons.push({ id: "undo", x: x + (w + 8) / 2, y: 496, w: (w - 8) / 2, h: 36,
     label: "Undo move", enabled: !!(heroTurn && ui.undoSnapshot) });
-  buttons.push({ id: "sound", x, y: 550, w: (w - 8) / 2, h: 32,
+  buttons.push({ id: "sound", x, y: 538, w: (w - 8) / 2, h: 26, small: true,
     label: ui.muted ? "Sound: OFF [M]" : "Sound: ON [M]", enabled: true });
-  buttons.push({ id: "restart", x: x + (w + 8) / 2, y: 550, w: (w - 8) / 2, h: 32,
+  buttons.push({ id: "restart", x: x + (w + 8) / 2, y: 538, w: (w - 8) / 2, h: 26, small: true,
     label: "Restart service", enabled: true });
   return buttons;
 }
@@ -263,14 +263,17 @@ function drawTopBar(ctx, state, ui) {
   ctx.fill(); ctx.stroke();
   text(ctx, info, VIEW_W - 38, 31, 15.5, COLORS.ink, "right", true);
 
-  text(ctx, "ORDER", 24, 68, 12, COLORS.dim, "left", true);
-  const queueUnits = state.queue
+  text(ctx, "NEXT", 16, 60, 12, COLORS.dim, "left", true);
+  const allQueue = state.queue
     .map((uid) => state.units.find((u) => u.uid === uid))
     .filter((u) => u && u.alive);
-  const areaX = 74, areaW = VIEW_W - 24 - areaX;
-  const chipW = Math.min(104, Math.floor(areaW / Math.max(1, queueUnits.length)) - 5);
+  // Only the next nine turns are a decision; the rest is a count, not
+  // nine more truncated chips competing with the board.
+  const queueUnits = allQueue.slice(0, 9);
+  const areaX = 62, areaW = VIEW_W - 16 - areaX;
+  const chipW = Math.floor(areaW / 10) - 5;
   queueUnits.forEach((unit, i) => {
-    const x = areaX + i * (chipW + 5), y = 46, h = 38;
+    const x = areaX + i * (chipW + 5), y = 42, h = 28;
     const isCurrent = i === 0;
     const cls = classOf(unit);
     ctx.fillStyle = isCurrent ? "#ffe3a3" : "#fffaf0";
@@ -280,31 +283,33 @@ function drawTopBar(ctx, state, ui) {
     roundedPath(ctx, x, y, chipW, h, 7);
     ctx.fill(); ctx.stroke();
     ctx.fillStyle = cls.robe;
-    ctx.beginPath(); ctx.arc(x + 14, y + 15, 9, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(x + 13, y + 14, 8.5, 0, Math.PI * 2); ctx.fill();
     ctx.strokeStyle = "#ffffff";
     ctx.lineWidth = 1.6; ctx.stroke();
-    drawClassGlyph(ctx, unit.cls, x + 14, y + 15, 0.85, "#ffffff");
+    drawClassGlyph(ctx, unit.cls, x + 13, y + 14, 0.8, "#ffffff");
     const shortKind = { gremlin: "Grem", chili: "Chili", stockpot: "Pot",
       sprite: "Sprite", critic: "Critic", tomato: "Tomato",
       phantom: "Phantom", greasefire: "Grease", moldgolem: "Mold",
       pepperimp: "Pepper" }[unit.cls];
     const suffix = / [A-Z]$/.test(unit.name) ? " " + unit.name.slice(-1) : "";
     const label = unit.side === "hero" ? unit.name : shortKind + suffix;
-    ctx.font = "700 12px " + SANS;
+    ctx.font = "700 12.5px " + SANS;
     let shown = label;
-    while (ctx.measureText(shown).width > chipW - 30 && shown.length > 3) {
+    while (ctx.measureText(shown).width > chipW - 27 && shown.length > 3) {
       shown = shown.slice(0, -1);
     }
-    text(ctx, shown, x + 27, y + 19, 12, COLORS.ink, "left", true);
-    const bw = chipW - 12;
-    ctx.fillStyle = "#e8dcc4";
-    roundedPath(ctx, x + 6, y + 27, bw, 5.5, 2.5); ctx.fill();
-    ctx.fillStyle = unit.hp / unit.maxHp > 0.35 ? "#43a047" : COLORS.tomato;
-    if (unit.hp > 0) {
-      roundedPath(ctx, x + 6, y + 27, Math.max(4, bw * unit.hp / unit.maxHp), 5.5, 2.5);
-      ctx.fill();
-    }
+    text(ctx, shown, x + 25, y + 18.5, 12.5, COLORS.ink, "left", true);
   });
+  if (allQueue.length > queueUnits.length) {
+    const x = areaX + queueUnits.length * (chipW + 5), y = 42;
+    ctx.fillStyle = "#efe0c2";
+    ctx.strokeStyle = COLORS.panelEdge;
+    ctx.lineWidth = 1.4;
+    roundedPath(ctx, x, y, chipW, 28, 7);
+    ctx.fill(); ctx.stroke();
+    text(ctx, "+" + (allQueue.length - queueUnits.length) + " more",
+      x + chipW / 2, y + 18.5, 12.5, COLORS.dim, "center", true);
+  }
 }
 
 // ---- Terrain -----------------------------------------------------------
@@ -316,10 +321,10 @@ function drawTile(ctx, state, x, y, ui) {
   const px = BOARD_X + x * TILE, py = BOARD_Y + y * TILE;
   const ch = state.terrain[y][x];
   const checker = (x + y) % 2 === 0;
-  ctx.fillStyle = checker ? "#f8e9c9" : "#b9ddd2";
+  ctx.fillStyle = checker ? "#f7e6c0" : "#a8d2c4";
   ctx.fillRect(px, py, TILE, TILE);
-  ctx.strokeStyle = "rgba(122,92,72,0.35)";
-  ctx.lineWidth = 1;
+  ctx.strokeStyle = "rgba(101,72,48,0.5)";
+  ctx.lineWidth = 1.3;
   ctx.strokeRect(px + 0.5, py + 0.5, TILE - 1, TILE - 1);
   // Grout speckle.
   ctx.fillStyle = "rgba(122,92,72,0.14)";
@@ -617,7 +622,8 @@ function drawOverlays(ctx, state, ui) {
       const px = BOARD_X + t.x * TILE, py = BOARD_Y + t.y * TILE;
       ctx.fillStyle = COLORS.atkFill;
       ctx.fillRect(px + 2, py + 2, TILE - 4, TILE - 4);
-      cornerBrackets(ctx, px, py, 4, 11, COLORS.atkEdge, 2.4);
+      cornerBrackets(ctx, px, py, 3, 15, "#ffffff", 5);
+      cornerBrackets(ctx, px, py, 3, 15, COLORS.atkEdge, 3.2);
     }
   }
   // Move range: teal wash with a dot, path preview on top.
@@ -629,11 +635,15 @@ function drawOverlays(ctx, state, ui) {
       roundedPath(ctx, px + 3, py + 3, TILE - 6, TILE - 6, 8);
       ctx.fill();
       ctx.strokeStyle = COLORS.moveEdge;
-      ctx.lineWidth = 1.4;
+      ctx.lineWidth = 2.4;
       ctx.stroke();
-      ctx.fillStyle = "rgba(15,92,89,0.75)";
+      ctx.fillStyle = "#ffffff";
       ctx.beginPath();
-      ctx.arc(px + TILE / 2, py + TILE / 2, 3.4, 0, Math.PI * 2);
+      ctx.arc(px + TILE / 2, py + TILE / 2, 5.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = COLORS.tealDeep;
+      ctx.beginPath();
+      ctx.arc(px + TILE / 2, py + TILE / 2, 3.2, 0, Math.PI * 2);
       ctx.fill();
     }
   }
@@ -676,10 +686,15 @@ function drawOverlays(ctx, state, ui) {
     for (const foe of ui.hittable) {
       const c = tileCenter(foe.x, foe.y);
       const pulse = ui.frozen ? 0 : Math.sin(ui.time / 260) * 1.6;
-      ctx.strokeStyle = COLORS.tomato;
-      ctx.lineWidth = 3;
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 6.5;
       ctx.beginPath();
-      ctx.arc(c.px, c.py + 2, 27 + pulse, 0, Math.PI * 2);
+      ctx.arc(c.px, c.py + 2, 29 + pulse, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = COLORS.tomato;
+      ctx.lineWidth = 3.6;
+      ctx.beginPath();
+      ctx.arc(c.px, c.py + 2, 29 + pulse, 0, Math.PI * 2);
       ctx.stroke();
       ctx.fillStyle = COLORS.tomato;
       ctx.beginPath();
@@ -1335,7 +1350,7 @@ function drawUnit(ctx, state, unit, ui) {
     ctx.closePath(); ctx.fill();
   }
 
-  const bossScale = cls.boss ? 1.28 : 1;
+  const bossScale = cls.boss ? 1.34 : 1.08;
   if (bossScale !== 1) {
     ctx.save();
     ctx.translate(cx, baseY);
@@ -1371,10 +1386,10 @@ function drawUnit(ctx, state, unit, ui) {
   const badgeY = cy - 34;
   const badge = (bg, glyph) => {
     ctx.fillStyle = bg;
-    ctx.beginPath(); ctx.arc(badgeX, badgeY, 8.5, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(badgeX, badgeY, 9.5, 0, Math.PI * 2); ctx.fill();
     ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 1.8; ctx.stroke();
-    text(ctx, glyph, badgeX, badgeY + 4.4, 11, "#ffffff", "center", true);
-    badgeX += 18;
+    text(ctx, glyph, badgeX, badgeY + 4.8, 12, "#ffffff", "center", true);
+    badgeX += 20;
   };
   if (unit.seasoned) badge("#e67e22", "S");
   if (unit.chilledTurns > 0) badge("#5b9bd5", "❄");
@@ -1384,31 +1399,43 @@ function drawUnit(ctx, state, unit, ui) {
   if (unit.shield > 0) badge("#a8743f", "🛡");
   if (isEnraged(unit)) badge("#c62828", "!");
 
-  // Intent chip for foes.
-  if (unit.side === "enemy" && !state.over) {
+}
+
+function drawIntentChips(ctx, state, ui) {
+  if (state.over) return;
+  for (const unit of state.units) {
+    if (!unit.alive || unit.side !== "enemy") continue;
     const target = intentTarget(state, unit);
-    if (target) {
-      const label = "→ " + target.name;
-      ctx.font = "700 11px " + SANS;
-      const w = ctx.measureText(label).width + 12;
-      const ix = cx + 15, iy = cy - 40;
-      ctx.fillStyle = "rgba(51,36,26,0.82)";
-      roundedPath(ctx, ix, iy, w, 17, 8.5); ctx.fill();
-      text(ctx, label, ix + w / 2, iy + 12.5, 11, "#ffe3a3", "center", true);
-    }
+    if (!target) continue;
+    const anim = ui.unitAnim && ui.unitAnim[unit.uid];
+    const gx = anim ? anim.x : unit.x;
+    const gy = anim ? anim.y : unit.y;
+    const cx = BOARD_X + gx * TILE + TILE / 2;
+    const cy = BOARD_Y + gy * TILE + TILE - 37;
+    const label = "→ " + target.name;
+    ctx.font = "700 12px " + SANS;
+    const w = ctx.measureText(label).width + 14;
+    const ix = Math.max(BOARD_X + 2,
+      Math.min(cx + 16, BOARD_X + COLS * TILE - w - 3));
+    const iy = cy - 42;
+    ctx.fillStyle = "rgba(255,250,240,0.96)";
+    ctx.strokeStyle = COLORS.tomato;
+    ctx.lineWidth = 1.8;
+    roundedPath(ctx, ix, iy, w, 19, 9.5); ctx.fill(); ctx.stroke();
+    text(ctx, label, ix + w / 2, iy + 13.5, 12, COLORS.tomatoDeep, "center", true);
   }
 }
 
 function drawHpBar(ctx, unit, cx, tileTopY) {
-  const w = 46, x = cx - w / 2, y = tileTopY + 3;
+  const w = 52, x = cx - w / 2, y = tileTopY + 2;
   ctx.fillStyle = "rgba(51,36,26,0.82)";
-  roundedPath(ctx, x - 2, y - 2, w + 4, 13, 5); ctx.fill();
+  roundedPath(ctx, x - 2, y - 2, w + 4, 15, 5); ctx.fill();
   const frac = Math.max(0, unit.hp / unit.maxHp);
   ctx.fillStyle = frac > 0.5 ? "#43a047" : frac > 0.28 ? "#f5b041" : "#d93a2b";
   if (frac > 0) {
-    roundedPath(ctx, x, y, Math.max(5, w * frac), 9, 4); ctx.fill();
+    roundedPath(ctx, x, y, Math.max(5, w * frac), 11, 4); ctx.fill();
   }
-  text(ctx, String(Math.max(0, unit.hp)), cx, y + 8.6, 10, "#ffffff", "center", true);
+  text(ctx, String(Math.max(0, unit.hp)), cx, y + 9.6, 11.5, "#ffffff", "center", true);
 }
 
 // ---- Effects -------------------------------------------------------------
@@ -1602,58 +1629,70 @@ function drawCooldownPips(ctx, unit, x, y) {
 
 function drawHud(ctx, state, ui) {
   const x = HUD_X, w = HUD_W;
-  // Objective with service progress and the game's true depth, once.
-  panel(ctx, x, 88, w, 58);
-  text(ctx, "🎯 OBJECTIVE", x + 14, 108, 13, COLORS.tomatoDeep, "left", true);
+  // Objective: the win condition as one bold line a judge can read at
+  // thumbnail size; flavour detail second. The heat meter is a
+  // peripheral system, so it stays off-screen until it actually
+  // changes a decision (ON FIRE, +2 damage).
+  panel(ctx, x, 74, w, 56);
+  text(ctx, "🎯 OBJECTIVE", x + 14, 93, 12.5, COLORS.tomatoDeep, "left", true);
   const progress = ACTS[Math.floor(state.chapterIndex / 4)].split(" — ")[0] +
     " · Service " + (state.chapterIndex + 1) + "/" + CHAPTERS.length +
     (state.chapter.win.kind === "collect"
       ? " · 🎟 " + state.ticketsCollected + "/" + state.chapter.win.need
       : " · Foes " + livingEnemies(state).length);
-  text(ctx, progress, x + w - 14, 108, 12, COLORS.dim, "right", true);
-  wrap(ctx, state.chapter.objective, x + 14, 125, w - 112, 12.5, COLORS.ink, 15, 2);
-  // Heat meter: five KOs set the kitchen ON FIRE (+2 chef damage).
+  text(ctx, progress, x + w - 14, 93, 12, COLORS.dim, "right", true);
+  const objParts = state.chapter.objective.split(". ");
+  const objMain = objParts[0] + ".";
+  const objRest = objParts.slice(1).join(". ");
   const onFire = state.fireRound === state.round;
-  text(ctx, onFire ? "🔥 ON FIRE +2" : "HEAT", x + w - 14, 126, 12,
-    onFire ? COLORS.tomatoDeep : COLORS.dim, "right", true);
-  for (let i = 0; i < 5; i++) {
-    ctx.fillStyle = onFire || i < state.heat ? "#ff7b1c" : "#e8dcc4";
-    ctx.beginPath();
-    ctx.arc(x + w - 86 + i * 17, 136, 6, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = "#c2540a"; ctx.lineWidth = 1.1; ctx.stroke();
+  let objSize = 16.5;
+  ctx.font = "700 " + objSize + "px " + SANS;
+  const objMaxW = onFire ? w - 168 : w - 28;
+  while (ctx.measureText(objMain).width > objMaxW && objSize > 12.5) {
+    objSize -= 0.5;
+    ctx.font = "700 " + objSize + "px " + SANS;
+  }
+  text(ctx, objMain, x + 14, 111, objSize, COLORS.ink, "left", true);
+  if (onFire) {
+    text(ctx, "🔥 ON FIRE +2 DMG", x + w - 14, 111, 13.5, COLORS.tomatoDeep, "right", true);
+  } else if (objRest) {
+    ctx.font = "12px " + SANS;
+    let rest = objRest;
+    while (ctx.measureText(rest).width > w - 28 && rest.length > 8) rest = rest.slice(0, -1);
+    if (rest !== objRest) rest = rest.slice(0, -1) + "…";
+    text(ctx, rest, x + 14, 124.5, 11.5, COLORS.dim);
   }
 
   // Unit card: hovered unit if any, else the acting unit.
   const unit = ui.inspectUnit || currentUnit(state);
-  panel(ctx, x, 154, w, 122);
+  panel(ctx, x, 134, w, 108);
   if (unit) {
     const cls = classOf(unit);
     const sideColor = unit.side === "hero" ? COLORS.tealDeep : COLORS.tomatoDeep;
     ctx.fillStyle = cls.robe;
-    ctx.beginPath(); ctx.arc(x + 32, 184, 19, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(x + 32, 162, 18, 0, Math.PI * 2); ctx.fill();
     ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 2.2; ctx.stroke();
-    drawClassGlyph(ctx, unit.cls, x + 32, 184, 1.55, "#ffffff");
-    text(ctx, unit.name, x + 60, 182, 21, sideColor, "left", true, SERIF);
+    drawClassGlyph(ctx, unit.cls, x + 32, 162, 1.5, "#ffffff");
+    text(ctx, unit.name, x + 58, 160, 21, sideColor, "left", true, SERIF);
     text(ctx, cls.name + " · " + cls.weapon + (unit.side === "hero" ? " · Lv" + unit.level : ""),
-      x + 60, 201, 13, COLORS.dim);
+      x + 58, 179, 12.5, COLORS.dim);
     ctx.fillStyle = "#e8dcc4";
-    roundedPath(ctx, x + 14, 209, w - 112, 12, 4); ctx.fill();
+    roundedPath(ctx, x + 14, 187, w - 112, 12, 4); ctx.fill();
     const frac = Math.max(0, unit.hp / unit.maxHp);
     ctx.fillStyle = frac > 0.5 ? "#43a047" : frac > 0.28 ? "#f5b041" : "#d93a2b";
     if (frac > 0) {
-      roundedPath(ctx, x + 14, 209, Math.max(7, (w - 112) * frac), 12, 4); ctx.fill();
+      roundedPath(ctx, x + 14, 187, Math.max(7, (w - 112) * frac), 12, 4); ctx.fill();
       ctx.fillStyle = "rgba(255,255,255,0.4)";
-      ctx.fillRect(x + 16, 211, Math.max(4, (w - 112) * frac - 4), 3.4);
+      ctx.fillRect(x + 16, 189, Math.max(4, (w - 112) * frac - 4), 3.4);
     }
     text(ctx, "HP " + Math.max(0, unit.hp) + " / " + unit.maxHp,
-      x + w - 14, 220, 14.5, COLORS.ink, "right", true);
+      x + w - 14, 198, 14.5, COLORS.ink, "right", true);
     const range = unit.minRange === unit.maxRange ? String(unit.minRange)
       : unit.minRange + "-" + unit.maxRange;
     text(ctx, "ATK " + (unit.atk + (isEnraged(unit) ? 3 : 0)) +
       "   DEF " + unit.def + "   SPD " + effectiveSpeed(unit) +
       "   MOVE " + unit.move + "   RNG " + range + "   CRIT " + unit.crit + "%",
-      x + 14, 240, 14.5, COLORS.ink, "left", true);
+      x + 14, 218, 14.5, COLORS.ink, "left", true);
     const terr = terrainAt(state, unit.x, unit.y);
     const terrBonus = (terr.def ? " +" + terr.def + " DEF" : "") +
       (terr.evade ? " +" + terr.evade + " evade" : "") +
@@ -1669,28 +1708,28 @@ function drawHud(ctx, state, ui) {
     if (unit.side === "hero" && cls.ability) {
       const ready = unit.cooldown === 0;
       text(ctx, "★ " + cls.ability.name + (ready ? " READY" : " in " + unit.cooldown),
-        x + 14, 262, 13.5, ready ? "#b86e0a" : COLORS.dim, "left", true);
-      drawCooldownPips(ctx, unit, x + 152, 257);
+        x + 14, 236, 13.5, ready ? "#b86e0a" : COLORS.dim, "left", true);
+      drawCooldownPips(ctx, unit, x + 176, 231);
       text(ctx, "on " + terr.name + terrBonus + status,
-        x + w - 14, 262, 12, COLORS.dim, "right");
+        x + w - 14, 236, 11.5, COLORS.dim, "right");
     } else {
       text(ctx, "On " + terr.name + terrBonus + status,
-        x + 14, 262, 13, unit.seasoned ? "#e67e22" : COLORS.dim,
+        x + 14, 236, 12.5, unit.seasoned ? "#e67e22" : COLORS.dim,
         "left", unit.seasoned);
     }
   }
 
   // Forecast / ability / terrain panel.
-  panel(ctx, x, 284, w, 168);
+  panel(ctx, x, 248, w, 194);
   if (ui.abilityInfo) {
     const info = ui.abilityInfo;
-    text(ctx, "★ ABILITY TARGETING", x + 14, 306, 13, "#b86e0a", "left", true);
+    text(ctx, "★ ABILITY TARGETING", x + 14, 270, 13, "#b86e0a", "left", true);
     text(ctx, info.legal ? "Click to unleash · Esc cancels" : "Not a legal target",
-      x + w - 14, 306, 12, info.legal ? COLORS.good : COLORS.bad, "right", true);
-    drawClassGlyph(ctx, info.unit.cls, x + 26, 324, 1.3, "#b86e0a");
-    text(ctx, info.unit.name + " — " + info.ability.name, x + 44, 331, 18,
+      x + w - 14, 270, 12, info.legal ? COLORS.good : COLORS.bad, "right", true);
+    drawClassGlyph(ctx, info.unit.cls, x + 26, 288, 1.3, "#b86e0a");
+    text(ctx, info.unit.name + " — " + info.ability.name, x + 44, 295, 18,
       COLORS.ink, "left", true);
-    wrap(ctx, info.ability.text, x + 14, 351, w - 28, 13.5, COLORS.dim, 16, 2);
+    wrap(ctx, info.ability.text, x + 14, 315, w - 28, 13.5, COLORS.dim, 16, 2);
     const dmgMult = info.ability.id === "sugarstorm" || info.ability.id === "wasabi" ||
         info.ability.id === "smokering" ? 0.6
       : info.ability.id === "panslam" ? 0.7
@@ -1701,12 +1740,12 @@ function drawHud(ctx, state, ui) {
       const effect = info.ability.id === "service" ? "+14 HP, clears simmer/chill"
         : info.ability.id === "espresso" ? "+6 HP, HASTED +4 SPD/+2 move, clears chill/blind"
         : "shield 12 (absorbs damage), +4 HP";
-      text(ctx, "Target chef:", x + 14, 392, 14, "#b86e0a", "left", true);
+      text(ctx, "Target chef:", x + 14, 356, 14, "#b86e0a", "left", true);
       text(ctx, "• " + allyTarget.name + "  HP " + allyTarget.hp + "/" + allyTarget.maxHp +
         (allyTarget.shield ? "  🛡" + allyTarget.shield : "") + "  →  " + effect,
-        x + 24, 413, 13.5, "#8a4b2a", "left", true);
+        x + 24, 377, 13.5, "#8a4b2a", "left", true);
     } else if (info.caught.length) {
-      text(ctx, "Caught in the gold area:", x + 14, 392, 14, "#b86e0a", "left", true);
+      text(ctx, "Caught in the gold area:", x + 14, 356, 14, "#b86e0a", "left", true);
       info.caught.slice(0, 3).forEach((foe, i) => {
         const fc = strikeForecast(state, info.unit, foe, info.unit.x, info.unit.y, {
           dmgMult, single: true, ability: true,
@@ -1720,33 +1759,37 @@ function drawHud(ctx, state, ui) {
           : info.ability.id === "smokering" ? "  +SMOKE cover"
           : info.ability.id === "hotoil" ? "  +SIMMER 2"
           : info.ability.id === "panslam" ? "  +SHOVE" : "";
-        text(ctx, "• " + foe.name + "  HP " + foe.hp + "/" + foe.maxHp +
-          "  →  −" + fc.damage + " DMG" + (lethal ? "  86'D!" : "") + extra,
-          x + 24, 413 + i * 18, 13.5, lethal ? COLORS.tomatoDeep : "#8a4b2a", "left", lethal);
+        text(ctx, "• " + foe.name + "  HP " + foe.hp +
+          "  →  −" + fc.damage + (lethal ? "  86'D!" : "") + extra,
+          x + 24, 377 + i * 20, 14.5, lethal ? COLORS.tomatoDeep : "#8a4b2a", "left", lethal);
       });
     } else {
       text(ctx, info.legal ? "No foe in the gold area yet — aim again."
         : ["service", "espresso", "shield"].includes(info.ability.id)
           ? "Aim at a chef within 2 tiles."
           : "Aim within range; the gold area shows the effect.",
-        x + 14, 392, 14, COLORS.dim);
+        x + 14, 356, 14, COLORS.dim);
     }
+    text(ctx, "Gold tiles = every tile this ability hits.", x + 14, 430, 12.5, COLORS.dim);
   } else if (ui.forecastInfo) {
     const { attacker, defender, fc, moveNote } = ui.forecastInfo;
-    text(ctx, "⚔ COMBAT FORECAST", x + 14, 306, 13, COLORS.tomatoDeep, "left", true);
-    text(ctx, "hit " + fc.attack.hit + "% · crit " + fc.attack.crit + "%",
-      x + w - 14, 306, 12, COLORS.dim, "right", true);
-    drawClassGlyph(ctx, attacker.cls, x + 24, 324, 1.25, COLORS.tealDeep);
-    text(ctx, attacker.name + "  →  " + defender.name, x + 42, 331, 17.5,
+    text(ctx, "⚔ COMBAT FORECAST", x + 14, 270, 13, COLORS.tomatoDeep, "left", true);
+    if (fc.attack.lethal) {
+      ctx.fillStyle = COLORS.tomato;
+      roundedPath(ctx, x + w - 92, 256, 78, 22, 11); ctx.fill();
+      text(ctx, "☠ LETHAL", x + w - 53, 271.5, 13, "#ffffff", "center", true);
+    }
+    drawClassGlyph(ctx, attacker.cls, x + 24, 288, 1.25, COLORS.tealDeep);
+    text(ctx, attacker.name + "  →  " + defender.name, x + 42, 295, 17.5,
       COLORS.ink, "left", true);
-    if (moveNote) text(ctx, moveNote, x + 14, 349, 12.5, COLORS.tealDeep);
+    if (moveNote) text(ctx, moveNote, x + 14, 313, 12.5, COLORS.tealDeep);
     const a = fc.attack;
     const dmgText = a.strikes > 1 ? a.damage + " x2" : String(a.damage);
-    const statY = moveNote ? 374 : 368;
-    text(ctx, "DMG " + dmgText, x + 14, statY, 21, COLORS.tomatoDeep, "left", true);
-    text(ctx, "HIT " + a.hit + "%", x + 146, statY, 21, COLORS.ink, "left", true);
-    text(ctx, "CRIT " + a.crit + "%", x + 264, statY, 21, COLORS.ink, "left", true);
-    const barY = statY + 10, barW = w - 196;
+    const statY = moveNote ? 340 : 334;
+    text(ctx, "DMG " + dmgText, x + 14, statY, 25, COLORS.tomatoDeep, "left", true);
+    text(ctx, "HIT " + a.hit + "%", x + 144, statY, 25, COLORS.ink, "left", true);
+    text(ctx, "CRIT " + a.crit + "%", x + 270, statY, 24, COLORS.ink, "left", true);
+    const barY = statY + 12, barW = w - 210;
     ctx.fillStyle = "#e8dcc4";
     roundedPath(ctx, x + 14, barY, barW, 11, 4); ctx.fill();
     const after = Math.max(0, defender.hp -
@@ -1763,35 +1806,37 @@ function drawHud(ctx, state, ui) {
     if (lostW > 2) ctx.fillRect(lostX, barY, lostW, 11);
     text(ctx, "HP " + defender.hp + " → " + after +
       (a.lethal ? "  86'D! LETHAL" : ""),
-      x + 22 + barW, barY + 10, 13.5, a.lethal ? COLORS.tomatoDeep : COLORS.ink, "left", true);
+      x + 22 + barW, barY + 11, 15, a.lethal ? COLORS.tomatoDeep : COLORS.ink, "left", true);
     let ly = barY + 32;
     if (fc.counter) {
       const c = fc.counter;
       const cDmg = c.strikes > 1 ? c.damage + " x2" : String(c.damage);
       text(ctx, "Counter: DMG " + cDmg + " · HIT " + c.hit + "% · CRIT " + c.crit + "%",
-        x + 14, ly, 14.5, COLORS.tomatoDeep, "left", true);
+        x + 14, ly, 15.5, COLORS.tomatoDeep, "left", true);
     } else {
-      text(ctx, "Counter: none — safe strike", x + 14, ly, 14.5, COLORS.good, "left", true);
+      text(ctx, "Counter: none — safe strike", x + 14, ly, 15.5, COLORS.good, "left", true);
     }
-    ly += 21;
+    ly += 24;
     const notes = a.notes.length ? a.notes : [a.defTerrainName + " — no cover bonus"];
     let chipX = x + 14;
-    ctx.font = "700 11.5px " + SANS;
+    ctx.font = "700 12.5px " + SANS;
     for (const note of notes.slice(0, 3)) {
       const chipW = ctx.measureText(note).width + 18;
       if (chipX + chipW > x + w - 10) break;
       ctx.fillStyle = "rgba(245,176,65,0.22)";
       ctx.strokeStyle = "rgba(184,110,10,0.6)";
       ctx.lineWidth = 1.2;
-      roundedPath(ctx, chipX, ly - 14, chipW, 20, 10);
+      roundedPath(ctx, chipX, ly - 15, chipW, 22, 11);
       ctx.fill(); ctx.stroke();
-      text(ctx, note, chipX + 9, ly, 11.5, "#7a4a06", "left", true);
+      text(ctx, note, chipX + 9, ly, 12.5, "#7a4a06", "left", true);
       chipX += chipW + 7;
     }
+    text(ctx, "Click the ringed foe to strike · teal tile to reposition first.",
+      x + 14, 430, 12.5, COLORS.dim);
   } else if (ui.hoverTile) {
     const { x: hx, y: hy } = ui.hoverTile;
     const terr = terrainAt(state, hx, hy);
-    text(ctx, "🗺 " + terr.name.toUpperCase(), x + 14, 306, 13, COLORS.tomatoDeep, "left", true);
+    text(ctx, "🗺 " + terr.name.toUpperCase(), x + 14, 270, 13, COLORS.tomatoDeep, "left", true);
     const lines = [];
     if (terr.explosive) lines.push("Explosive! Abilities, shoves and bursting tomatoes set it off (6).");
     else if (!terr.passable) lines.push("Impassable — plan around it.");
@@ -1820,16 +1865,16 @@ function drawHud(ctx, state, ui) {
     if (acting && acting.side === "hero" && ui.phase === "player") {
       wrap(ctx, acting.name + " to act: click a teal tile to move, a ringed foe to strike, " +
         "or use ★ " + classOf(acting).ability.name + ". Hover a foe for the forecast.",
-        x + 14, 424, w - 28, 12.5, COLORS.dim, 16, 2);
+        x + 14, 388, w - 28, 12.5, COLORS.dim, 16, 2);
     }
   } else {
-    text(ctx, "Hover the board for terrain and forecasts.", x + 14, 330, 14, COLORS.dim);
-    text(ctx, DEPTH_LINE, x + 14, 356, 13.5, COLORS.tealDeep, "left", true);
+    text(ctx, "Hover the board for terrain and forecasts.", x + 14, 294, 14, COLORS.dim);
+    text(ctx, DEPTH_LINE, x + 14, 320, 13.5, COLORS.tealDeep, "left", true);
     wrap(ctx, "Combos: Theo SEASONS (+4), Lina CHILLS, Yuki BLINDS, " +
       "Pia HASTES, Bruno SHIELDS, Hank SMOKES cover, Nina scalds with hot oil, " +
       "Mara SHOVES foes onto burners. Flank foes (+3), ride conveyors, " +
       "collect Golden Tickets. Five KOs set the kitchen ON FIRE.",
-      x + 14, 380, w - 28, 13, COLORS.dim, 17, 3);
+      x + 14, 344, w - 28, 13, COLORS.dim, 17, 3);
   }
 
   // Buttons.
@@ -1858,27 +1903,34 @@ function drawHud(ctx, state, ui) {
     const labelColor = btn.active ? "#4a2f06"
       : btn.ready && btn.enabled ? "#ffffff"
       : btn.enabled ? COLORS.ink : "#a89372";
-    text(ctx, btn.label, btn.x + btn.w / 2, btn.y + btn.h / 2 + 5.5, 15,
+    text(ctx, btn.label, btn.x + btn.w / 2, btn.y + btn.h / 2 + (btn.small ? 4.5 : 5.5),
+      btn.small ? 12.5 : 15,
       labelColor, "center", true);
   }
 
-  // Service log, latest first.
-  panel(ctx, x, 590, w, 110);
-  text(ctx, "📜 SERVICE LOG", x + 14, 610, 12, COLORS.tomatoDeep, "left", true);
-  text(ctx, DEPTH_LINE, x + w - 14, 610, 10.5, COLORS.dim, "right", true);
-  state.log.slice(0, 5).forEach((entry, i) => {
+  // Service log: three readable entries, then the depth claim and
+  // controls once — no micro-text footer under the board.
+  panel(ctx, x, 570, w, 143);
+  text(ctx, "📜 SERVICE LOG", x + 14, 590, 12.5, COLORS.tomatoDeep, "left", true);
+  state.log.slice(0, 3).forEach((entry, i) => {
     const color = entry.kind === "good" ? "#2e7d32"
       : entry.kind === "bad" ? "#b03a2a" : COLORS.dim;
     ctx.fillStyle = color;
-    ctx.beginPath(); ctx.arc(x + 18, 622 + i * 15.5, 3, 0, Math.PI * 2); ctx.fill();
-    ctx.font = "12.5px " + SANS;
+    ctx.beginPath(); ctx.arc(x + 18, 604 + i * 19, 3.4, 0, Math.PI * 2); ctx.fill();
+    ctx.font = "13.5px " + SANS;
     let shown = entry.text;
     while (ctx.measureText(shown).width > w - 48 && shown.length > 8) {
       shown = shown.slice(0, -1);
     }
     if (shown !== entry.text) shown = shown.slice(0, -1) + "…";
-    text(ctx, shown, x + 28, 626 + i * 15.5, 12.5, color);
+    text(ctx, shown, x + 28, 608.5 + i * 19, 13.5, color);
   });
+  ctx.strokeStyle = "rgba(216,185,138,0.8)";
+  ctx.lineWidth = 1.2;
+  ctx.beginPath(); ctx.moveTo(x + 14, 662); ctx.lineTo(x + w - 14, 662); ctx.stroke();
+  text(ctx, DEPTH_LINE, x + 14, 680, 13, COLORS.tealDeep, "left", true);
+  text(ctx, "Teal tile: move · Ringed foe: strike · Q ability · Space wait",
+    x + 14, 699, 12, COLORS.dim);
 }
 
 function drawBanner(ctx, state, ui) {
@@ -1988,13 +2040,11 @@ export function draw(ctx, state, ui) {
     const gy = anim ? anim.y : unit.y;
     drawHpBar(ctx, unit, BOARD_X + gx * TILE + TILE / 2, BOARD_Y + gy * TILE);
   }
+  drawIntentChips(ctx, state, ui);
   drawEffects(ctx, ui);
   ctx.restore();
   drawFloaters(ctx, ui);
   drawHud(ctx, state, ui);
-  text(ctx,
-    "Click teal: move · Click ringed foe: strike · Q ability · Space wait · WASD + Enter · Tab chef · Esc cancel · M mute",
-    BOARD_X, VIEW_H - 7, 11.5, COLORS.dim);
   drawBanner(ctx, state, ui);
   drawOverlay(ctx, state, ui);
   drawEffects(ctx, ui, "clocheburst");

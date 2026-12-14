@@ -6,11 +6,11 @@ export const VIEW_W = 1280;
 export const VIEW_H = 720;
 export const COLS = 12;
 export const ROWS = 9;
-export const TILE = 68;
-export const BOARD_X = 24;
-export const BOARD_Y = 88;
-export const HUD_X = 864;
-export const HUD_W = 392;
+export const TILE = 71;
+export const BOARD_X = 16;
+export const BOARD_Y = 74;
+export const HUD_X = 884;
+export const HUD_W = 380;
 
 export const COLORS = {
   ink: "#33241a",
@@ -24,9 +24,9 @@ export const COLORS = {
   panelEdge: "#d8b98a",
   hero: "#177e7a",
   foe: "#d93a2b",
-  moveFill: "rgba(23, 160, 152, 0.5)",
+  moveFill: "rgba(18, 165, 155, 0.58)",
   moveEdge: "rgba(15, 92, 89, 0.9)",
-  atkFill: "rgba(217, 58, 43, 0.42)",
+  atkFill: "rgba(217, 58, 43, 0.52)",
   atkEdge: "rgba(217, 58, 43, 0.95)",
   abilityFill: "rgba(245, 140, 20, 0.62)",
   abilityEdge: "rgba(184, 110, 10, 0.95)",
