@@ -8,8 +8,9 @@ import {
 import {
   createGame, currentUnit, unitById, unitAt, reachableTiles, pathTo,
   attackTiles, canHitFrom, startOfTurn, checkEnd, pushLog, buildQueue,
-  terrainAt,
+  terrainAt, spawnReinforcements,
 } from "./state.js";
+import { CHAPTERS } from "./maps.js";
 import {
   forecast, resolveAttack, resolveAbility, abilityArea, abilityTargetLegal,
   abilityTargetKind, chargeBonus,
@@ -82,11 +83,11 @@ function addFloaters(events) {
 // piping and sauce arc, cleavers slash, abilities splash or serve.
 function spawnStrikeEffect(attacker, defender) {
   const dist = manhattan(attacker.x, attacker.y, defender.x, defender.y);
-  const ranged = dist > 1 || attacker.cls === "patissier" || attacker.cls === "chili";
+  const ranged = dist > 1 || ["patissier", "chili", "phantom"].includes(attacker.cls);
   if (ranged) {
     ui.effects.push({
-      kind: attacker.cls === "saucier" || attacker.cls === "chili" || attacker.cls === "expediter"
-        ? "saucearc" : "frosting",
+      kind: ["saucier", "chili", "expediter", "greasefire"].includes(attacker.cls)
+        ? "saucearc" : attacker.cls === "phantom" ? "frostbeam" : "frosting",
       fromX: attacker.x, fromY: attacker.y, x: defender.x, y: defender.y, t: 0,
     });
   } else {
@@ -110,8 +111,12 @@ function spawnAbilityEffect(unit, tx, ty) {
     ui.effects.push({ kind: "panslam", x: unit.x, y: unit.y, t: 0 });
   } else if (id === "kebab") {
     ui.effects.push({ kind: "kebab", fromX: unit.x, fromY: unit.y, x: tx, y: ty, t: 0 });
-  } else if (id === "service") {
+  } else if (id === "service" || id === "espresso") {
     ui.effects.push({ kind: "heal", x: tx, y: ty, t: 0 });
+  } else if (id === "wasabi") {
+    ui.effects.push({ kind: "wasabi", fromX: unit.x, fromY: unit.y, x: tx, y: ty, tiles, t: 0 });
+  } else if (id === "shield") {
+    ui.effects.push({ kind: "shield", x: tx, y: ty, t: 0 });
   }
 }
 
@@ -160,10 +165,12 @@ function refreshDerived() {
       const caught = ui.abilityTiles
         .map((t) => unitAt(state, t.x, t.y))
         .filter((u) => u && u.side !== unit.side);
+      const hoverUnit = unitAt(state, ui.hoverTile.x, ui.hoverTile.y);
       ui.abilityInfo = {
         unit,
         ability: classOf(unit).ability,
         caught,
+        caughtAlly: hoverUnit && hoverUnit.side === unit.side ? hoverUnit : null,
         legal: abilityTargetLegal(state, unit, ui.hoverTile.x, ui.hoverTile.y),
       };
     }
@@ -173,10 +180,14 @@ function refreshDerived() {
         const tile = bestStrikeTile(unit, foe);
         if (tile) {
           const moved = tile.x !== unit.x || tile.y !== unit.y;
+          const path = moved && ui.reachable
+            ? pathTo(ui.reachable, tile.x, tile.y) : [];
+          const charge = unit.cls === "grillcook" &&
+            Math.max(unit.movedTiles, path.length - 1) >= 3 ? 4 : chargeBonus(unit);
           ui.forecastInfo = {
             attacker: unit, defender: foe,
             fc: forecast(state, unit, foe, tile.x, tile.y,
-              { flatBonus: chargeBonus(unit) }),
+              { flatBonus: charge }),
             moveNote: moved ? "Move + strike: " + unit.name + " advances into range first." : null,
           };
           if (moved && ui.reachable) {
@@ -242,18 +253,18 @@ function showOverlay() {
       message: "Your brigade has fallen. The Critic sharpens a one-star review — try the service again, Chef.",
       buttonLabel: "Retry Service",
     };
-  } else if (state.chapterIndex >= 2) {
+  } else if (state.chapterIndex >= CHAPTERS.length - 1) {
     sfx.victory();
     ui.overlay = {
       kind: "victory", title: "Campaign Complete!",
-      message: state.chapter.winText + " Three services, one legendary kitchen.",
+      message: state.chapter.winText + " Nine services, three acts, one legendary kitchen.",
       buttonLabel: "Play Again",
     };
   } else {
     sfx.victory();
     ui.overlay = {
       kind: "victory", title: "Service Clear!",
-      message: state.chapter.winText + " Surviving chefs level up: +3 HP, +1 ATK.",
+      message: state.chapter.winText + " Surviving chefs level up: +2 HP, +1 ATK every second service.",
       buttonLabel: "Next Service →",
     };
   }
@@ -280,8 +291,11 @@ function beginTurn() {
   let unit = currentUnit(state);
   if (!unit) {
     state.round += 1;
-    state.queue = buildQueue(state);
     pushLog(state, "— Round " + state.round + " —", "info");
+    addFloaters(spawnReinforcements(state));
+    checkEnd(state);
+    if (state.over) { showOverlay(); return; }
+    state.queue = buildQueue(state);
     unit = currentUnit(state);
   }
   if (!unit || state.over) { if (state.over) showOverlay(); return; }
@@ -376,7 +390,9 @@ function nextChapter() {
     if (unit.side !== "hero") continue;
     const prev = carry[unit.heroId] || { hp: 0, atk: 0, level: 1 };
     carry[unit.heroId] = unit.alive
-      ? { hp: prev.hp + 3, atk: prev.atk + 1, level: prev.level + 1 }
+      ? { hp: prev.hp + 2,
+          atk: prev.atk + (state.chapterIndex % 2 === 1 ? 1 : 0),
+          level: prev.level + 1 }
       : prev;
   }
   startChapter(state.chapterIndex + 1, true);
@@ -443,7 +459,7 @@ canvas.addEventListener("click", (event) => {
       if (state.over === "defeat") {
         carry = JSON.parse(JSON.stringify(chapterStartCarry));
         startChapter(state.chapterIndex, true);
-      } else if (state.chapterIndex >= 2) {
+      } else if (state.chapterIndex >= CHAPTERS.length - 1) {
         startChapter(0, false);
       } else nextChapter();
     }

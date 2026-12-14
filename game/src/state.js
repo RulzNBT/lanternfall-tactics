@@ -28,10 +28,21 @@ function makeUnit(side, cls, name, x, y, bonus) {
     burnTurns: 0,
     seasoned: false,
     chilledTurns: 0,
+    blindedTurns: 0,
+    hastedTurns: 0,
+    shield: 0,
     movedTiles: 0,
     hasMoved: false,
     level: bonus ? bonus.level : 1,
   };
+}
+
+function makeEnemy(cls, x, y, nameCounts) {
+  const baseName = ENEMY_TYPES[cls].name;
+  nameCounts[cls] = (nameCounts[cls] || 0) + 1;
+  const label = ENEMY_TYPES[cls].boss ? baseName
+    : baseName + " " + String.fromCharCode(64 + nameCounts[cls]);
+  return makeUnit("enemy", cls, label, x, y, null);
 }
 
 // carry: { heroId: {hp, atk, level} } level-up bonuses kept between chapters.
@@ -47,21 +58,21 @@ export function createGame(chapterIndex, carry) {
   }
   const nameCounts = {};
   for (const [cls, x, y] of chapter.enemies) {
-    const baseName = ENEMY_TYPES[cls].name;
-    nameCounts[cls] = (nameCounts[cls] || 0) + 1;
-    const label = ENEMY_TYPES[cls].boss ? baseName
-      : baseName + " " + String.fromCharCode(64 + nameCounts[cls]);
-    units.push(makeUnit("enemy", cls, label, x, y, null));
+    units.push(makeEnemy(cls, x, y, nameCounts));
   }
   const state = {
     chapterIndex,
     chapter,
     terrain: chapter.terrain.map((row) => row.split("")),
     units,
+    nameCounts,
     round: 1,
     queue: [],
     log: [],
     foesFelled: 0,
+    heat: 0, // KOs fill the heat meter; at 5 the kitchen is ON FIRE
+    fireRound: -1,
+    reinforcementsArrived: !chapter.reinforcements,
     over: null, // "victory" | "defeat"
     rngState: (987654321 + chapterIndex * 12345) | 0,
   };
@@ -70,12 +81,23 @@ export function createGame(chapterIndex, carry) {
   return state;
 }
 
+// Chill slows, espresso hastes — both move initiative and decide who
+// strikes twice, so every system reads speed through here.
+export function effectiveSpeed(unit) {
+  return unit.spd - (unit.chilledTurns > 0 ? 4 : 0) +
+    (unit.hastedTurns > 0 ? 4 : 0);
+}
+
+export function effectiveMove(unit) {
+  return unit.move + (unit.hastedTurns > 0 ? 2 : 0);
+}
+
 // Initiative: fastest first; heroes win ties so the player opens exchanges.
 export function buildQueue(state) {
   return state.units
     .filter((u) => u.alive)
-    .sort((a, b) => (b.spd - a.spd) || (a.side === b.side ? a.uid - b.uid
-      : a.side === "hero" ? -1 : 1))
+    .sort((a, b) => (effectiveSpeed(b) - effectiveSpeed(a)) ||
+      (a.side === b.side ? a.uid - b.uid : a.side === "hero" ? -1 : 1))
     .map((u) => u.uid);
 }
 
@@ -137,7 +159,7 @@ export function reachableTiles(state, unit) {
       const occupant = unitAt(state, nx, ny);
       if (occupant && occupant.side !== unit.side) continue;
       const cost = node.cost + terrain.cost;
-      if (cost > unit.move) continue;
+      if (cost > effectiveMove(unit)) continue;
       const key = tileKey(nx, ny);
       const existing = result.get(key);
       if (!existing || cost < existing.cost) {
@@ -199,38 +221,142 @@ export function pushLog(state, text, kind) {
   if (state.log.length > 40) state.log.length = 40;
 }
 
-// Called when a unit's turn begins: cooldowns and chill tick, burners
-// and simmer bite, the serving pass restores. Returns floater events.
+// ---- Damage, death and explosions --------------------------------------
+// One damage path for strikes, abilities, hazards and explosions, so a
+// shield always absorbs, a tomato always bursts and the heat meter
+// always counts — no matter what dealt the final point.
+
+export function applyDamage(state, target, amount, events, label) {
+  let remaining = amount;
+  if (target.shield > 0 && remaining > 0) {
+    const absorbed = Math.min(target.shield, remaining);
+    target.shield -= absorbed;
+    remaining -= absorbed;
+    events.push({ unit: target, amount: 0, label: "SHIELD -" + absorbed });
+    pushLog(state, target.name + "'s sourdough crust absorbs " + absorbed + ".",
+      target.side === "hero" ? "good" : "info");
+  }
+  if (remaining > 0) {
+    target.hp -= remaining;
+    events.push({ unit: target, amount: -remaining, label: label || String(remaining) });
+  }
+  if (target.hp <= 0 && target.alive) killUnit(state, target, events);
+}
+
+function killUnit(state, unit, events) {
+  unit.hp = 0;
+  unit.alive = false;
+  events.push({ unit, amount: 0, label: unit.side === "enemy" ? "86'D!" : "FALLEN" });
+  pushLog(state, unit.side === "enemy"
+    ? unit.name + " is 86'd — off the menu!"
+    : unit.name + " falls!", unit.side === "hero" ? "bad" : "good");
+  if (unit.side === "enemy") {
+    state.foesFelled += 1;
+    state.heat += 1;
+    if (state.heat >= 5) {
+      state.heat = 0;
+      state.fireRound = state.round;
+      events.push({ unit, amount: 0, label: "ON FIRE!" });
+      pushLog(state, "The kitchen is ON FIRE — chefs deal +2 damage this round!", "good");
+    }
+  }
+  // A rotten tomato bursts over everyone adjacent, friend or foe,
+  // and can set off oil barrels (which can set off more tomatoes).
+  if (unit.cls === "tomato") {
+    pushLog(state, unit.name + " bursts — splatter everywhere (5)!", "bad");
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nx = unit.x + dx, ny = unit.y + dy;
+      if (!inBoard(nx, ny)) continue;
+      if (state.terrain[ny][nx] === "b") explodeBarrel(state, nx, ny, events);
+      const victim = unitAt(state, nx, ny);
+      if (victim && victim.alive) applyDamage(state, victim, 5, events, "SPLAT 5");
+    }
+  }
+}
+
+// An oil barrel caught by an ability, a shove or a bursting tomato
+// explodes over its cross for 6 and leaves plain floor behind.
+export function explodeBarrel(state, x, y, events) {
+  if (!inBoard(x, y) || state.terrain[y][x] !== "b") return;
+  state.terrain[y][x] = ".";
+  pushLog(state, "An oil barrel explodes (6 to the cross)!", "bad");
+  for (const [dx, dy] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    const nx = x + dx, ny = y + dy;
+    if (!inBoard(nx, ny)) continue;
+    const victim = unitAt(state, nx, ny);
+    if (victim && victim.alive) {
+      events.push({ unit: victim, amount: 0, label: "BOOM!" });
+      applyDamage(state, victim, 6, events, "BOOM 6");
+    }
+    if ((dx || dy) && state.terrain[ny][nx] === "b") explodeBarrel(state, nx, ny, events);
+  }
+}
+
+// The announced wave arrives at its round, on free tiles near its
+// marked spawns. Returns floater events; the caller rebuilds the queue.
+export function spawnReinforcements(state) {
+  const wave = state.chapter.reinforcements;
+  const events = [];
+  if (!wave || state.reinforcementsArrived || state.round < wave.round) return events;
+  state.reinforcementsArrived = true;
+  for (const [cls, x, y] of wave.units) {
+    let spot = null;
+    for (let r = 0; r <= 3 && !spot; r++) {
+      for (let dy = -r; dy <= r && !spot; dy++) {
+        for (let dx = -r; dx <= r && !spot; dx++) {
+          const nx = x + dx, ny = y + dy;
+          if (inBoard(nx, ny) && terrainAt(state, nx, ny).passable &&
+              !unitAt(state, nx, ny)) spot = { x: nx, y: ny };
+        }
+      }
+    }
+    if (!spot) continue;
+    const unit = makeEnemy(cls, spot.x, spot.y, state.nameCounts);
+    state.units.push(unit);
+    events.push({ unit, amount: 0, label: "REINFORCEMENT!" });
+  }
+  pushLog(state, "Reinforcements crash into the kitchen!", "bad");
+  return events;
+}
+
+// Called when a unit's turn begins: cooldowns and statuses tick,
+// burners and simmer bite, frost chills, the grease fire ignites its
+// floor, the serving pass restores. Returns floater events.
 export function startOfTurn(state, unit) {
   const events = [];
   unit.hasMoved = false;
   unit.movedTiles = 0;
   if (unit.cooldown > 0) unit.cooldown -= 1;
   if (unit.chilledTurns > 0) unit.chilledTurns -= 1;
+  if (unit.blindedTurns > 0) unit.blindedTurns -= 1;
+  if (unit.hastedTurns > 0) unit.hastedTurns -= 1;
   const terrain = terrainAt(state, unit.x, unit.y);
-  if (terrain.burn) {
-    unit.hp -= terrain.burn;
-    events.push({ unit, amount: -terrain.burn, label: "Burner " + terrain.burn });
+  if (terrain.frost && unit.alive) {
+    unit.chilledTurns = Math.max(unit.chilledTurns, 2);
+    events.push({ unit, amount: 0, label: "CHILLED" });
+    pushLog(state, unit.name + " lingers on freezer frost and is CHILLED.", "bad");
+  }
+  if (unit.cls === "greasefire" && unit.alive) {
+    const ch = state.terrain[unit.y][unit.x];
+    if (ch === "." || ch === "s" || ch === "p") {
+      state.terrain[unit.y][unit.x] = "e";
+      pushLog(state, "The Grease Fire ignites the floor beneath it!", "bad");
+    }
+  }
+  if (terrain.burn && unit.alive) {
     pushLog(state, unit.name + " is scorched by the hot burner (" + terrain.burn + ").", "bad");
+    applyDamage(state, unit, terrain.burn, events, "Burner " + terrain.burn);
   }
-  if (unit.burnTurns > 0 && unit.hp > 0) {
+  if (unit.burnTurns > 0 && unit.alive) {
     unit.burnTurns -= 1;
-    unit.hp -= 3;
-    events.push({ unit, amount: -3, label: "Simmer 3" });
     pushLog(state, unit.name + " simmers for 3.", "bad");
+    applyDamage(state, unit, 3, events, "Simmer 3");
   }
-  if (terrain.heal && unit.hp > 0 && unit.hp < unit.maxHp) {
+  if (terrain.heal && unit.alive && unit.hp < unit.maxHp) {
     const healed = Math.min(terrain.heal, unit.maxHp - unit.hp);
     unit.hp += healed;
     events.push({ unit, amount: healed, label: "+" + healed });
     pushLog(state, "The Serving Pass restores " + unit.name + " (+" + healed + ").", "good");
-  }
-  if (unit.hp <= 0 && unit.alive) {
-    unit.hp = 0;
-    unit.alive = false;
-    if (unit.side === "enemy") state.foesFelled += 1;
-    events.push({ unit, amount: 0, label: "FALLEN" });
-    pushLog(state, unit.name + " falls.", unit.side === "hero" ? "bad" : "good");
   }
   checkEnd(state);
   return events;
@@ -244,13 +370,16 @@ export function checkEnd(state) {
     return state.over;
   }
   const win = state.chapter.win;
-  if (win.kind === "rout" && livingEnemies(state).length === 0) state.over = "victory";
+  const wavePending = !state.reinforcementsArrived;
+  if (win.kind === "rout" && !wavePending &&
+      livingEnemies(state).length === 0) state.over = "victory";
   if (win.kind === "boss" &&
       !state.units.some((u) => u.alive && u.cls === win.cls)) state.over = "victory";
+  if (win.kind === "survive" && state.round > win.rounds) state.over = "victory";
   if (win.kind === "seize") {
     const holder = unitAt(state, win.x, win.y);
     if (holder && holder.side === "hero" && holder.seized) state.over = "victory";
-    if (livingEnemies(state).length === 0) state.over = "victory";
+    if (!wavePending && livingEnemies(state).length === 0) state.over = "victory";
   }
   if (state.over === "victory") pushLog(state, "Victory! " + state.chapter.winText, "good");
   return state.over;

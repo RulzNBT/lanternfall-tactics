@@ -55,3 +55,31 @@ Clean sparse HUD, huge DMG/HIT forecast, numbers identical everywhere:
       AI-vs-AI simulation ends all 3 services.
 Anti-patterns: dark navy HUD, tide/flood, lantern/ember fantasy,
 dense micro-text, inflated depth numbers, title-only cover.
+
+## Strengthening pass (14 Dec 2026, final round)
+Benchmark from the distribution above: median title claim 6 classes /
+5 missions / 5 maps / 3 chapters; board blind, top 1-10 not visible, so
+no winner pattern is claimed. Depth was raised materially in code, not
+just in the title, and every number on screen derives from the tables:
+- 3 services -> 9 services / 9 maps / 3 acts (1.8x the median mission
+  and map claims; 3x the previous build).
+- 5 chef classes -> 8 fielded (Head Chef, Grill Cook, Pâtissier,
+  Saucier, Expediter, Sushi Chef, Barista, Baker), each with its own
+  silhouette, weapon and ability (1.33x the median class claim).
+- 5 foe kinds -> 8, with behaviours: Rotten Tomatoes explode on death,
+  Freezer Phantoms chill on hit, the Grease Fire ignites its floor.
+- 8 terrains -> 11 (freezer frost chills, flour clouds obscure,
+  oil barrels explode when caught by abilities, shoves or tomatoes).
+- 4 combo systems -> 8 (season, chill, shove, spill, wasabi blind,
+  espresso haste, sourdough shield, heat meter -> ON FIRE +2).
+- Objectives: rout / seize / survive / boss, with announced
+  reinforcements; a rout is not won until the wave has fallen.
+- Fixes: objective panel overlap, intent chips now show the AI's actual
+  chosen target, ally-ability targeting panel, kebab charge and shield
+  priced in forecasts, all depth numbers derived from the tables.
+Verification: AI-vs-AI simulation (chefs on basic attacks only, no
+abilities) ends all 9 services; hero win rates 71-100% with 2.3-5.3
+chefs standing, so a player using abilities and forecasts is favoured
+but the final services can be lost. 28/28 mechanic tests pass.
+Not proven: 3x the strongest unseen entry — the board is blind; what
+is proven is the measured depth above against the visible distribution.

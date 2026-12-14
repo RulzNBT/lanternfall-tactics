@@ -46,6 +46,9 @@ export const TERRAIN = {
   F: { name: "Serving Pass", cost: 1, def: 3, evade: 12, passable: true, heal: 4 },
   e: { name: "Hot Burner", cost: 1, def: 0, evade: 0, passable: true, burn: 3 },
   s: { name: "Sauce Spill", cost: 2, def: 0, evade: 15, passable: true },
+  f: { name: "Freezer Frost", cost: 2, def: 0, evade: 10, passable: true, frost: true },
+  p: { name: "Flour Cloud", cost: 1, def: 1, evade: 25, passable: true, obscures: true },
+  b: { name: "Oil Barrel", cost: 99, def: 0, evade: 0, passable: false, explosive: true },
 };
 
 export const HERO_CLASSES = {
@@ -84,33 +87,69 @@ export const HERO_CLASSES = {
     ability: { id: "service", name: "Service!", cooldown: 2,
       text: "Restore 14 HP to a chef within 2 tiles and ring them back into shape." },
   },
+  sushichef: {
+    name: "Sushi Chef", weapon: "Yanagiba & Wasabi",
+    hp: 24, atk: 11, def: 3, spd: 10, move: 5, minRange: 1, maxRange: 2,
+    hit: 93, crit: 18, robe: "#264653", trim: "#e8f4f2",
+    ability: { id: "wasabi", name: "Wasabi Bomb", cooldown: 3,
+      text: "Burst a cross of 5 tiles (60%) and BLIND foes: -35 hit for 2 turns." },
+  },
+  barista: {
+    name: "Barista", weapon: "Portafilter & Steam Wand",
+    hp: 26, atk: 9, def: 4, spd: 8, move: 5, minRange: 1, maxRange: 2,
+    hit: 91, crit: 10, robe: "#6d4c2f", trim: "#f7ead9",
+    ability: { id: "espresso", name: "Double Espresso", cooldown: 3,
+      text: "A chef within 2 tiles heals 6, shakes off chill/blind and is HASTED: +4 SPD, +2 move, 2 turns." },
+  },
+  baker: {
+    name: "Baker", weapon: "Rolling Pin & Sourdough",
+    hp: 32, atk: 10, def: 5, spd: 5, move: 4, minRange: 1, maxRange: 1,
+    hit: 90, crit: 8, robe: "#c98d54", trim: "#fdf3e0",
+    ability: { id: "shield", name: "Sourdough Shield", cooldown: 3,
+      text: "A chef within 2 tiles gains a 12-point crust shield and heals 4." },
+  },
 };
 
 export const ENEMY_TYPES = {
   gremlin: {
     name: "Grease Gremlin", weapon: "Soggy Spatula",
-    hp: 24, atk: 10, def: 3, spd: 5, move: 4, minRange: 1, maxRange: 1,
+    hp: 28, atk: 11, def: 3, spd: 5, move: 4, minRange: 1, maxRange: 1,
     hit: 88, crit: 5, robe: "#6a9a3f", trim: "#e6f2d8",
   },
   chili: {
     name: "Chili Imp", weapon: "Hot-Sauce Sneeze",
-    hp: 20, atk: 10, def: 2, spd: 6, move: 4, minRange: 2, maxRange: 3,
+    hp: 24, atk: 11, def: 2, spd: 6, move: 4, minRange: 2, maxRange: 3,
     hit: 86, crit: 8, robe: "#c62828", trim: "#ffe0d6",
   },
   stockpot: {
     name: "Stockpot Brute", weapon: "Cast-Iron Slam",
-    hp: 42, atk: 13, def: 6, spd: 4, move: 3, minRange: 1, maxRange: 1,
+    hp: 50, atk: 14, def: 6, spd: 4, move: 3, minRange: 1, maxRange: 1,
     hit: 84, crit: 5, robe: "#7d8a99", trim: "#e8eef4",
   },
   sprite: {
     name: "Paring Sprite", weapon: "Twin Paring Knives",
-    hp: 20, atk: 10, def: 2, spd: 11, move: 6, minRange: 1, maxRange: 1,
+    hp: 24, atk: 11, def: 2, spd: 11, move: 6, minRange: 1, maxRange: 1,
     hit: 92, crit: 25, robe: "#8e6cc8", trim: "#efe7fb",
   },
   critic: {
     name: "The Midnight Critic", weapon: "One-Star Review",
-    hp: 52, atk: 14, def: 7, spd: 8, move: 4, minRange: 1, maxRange: 2,
+    hp: 70, atk: 15, def: 7, spd: 8, move: 4, minRange: 1, maxRange: 2,
     hit: 90, crit: 15, robe: "#2e2a4f", trim: "#f5b041", boss: true,
+  },
+  tomato: {
+    name: "Rotten Tomato", weapon: "Splatter Charge",
+    hp: 20, atk: 10, def: 1, spd: 7, move: 5, minRange: 1, maxRange: 1,
+    hit: 88, crit: 10, robe: "#e4572e", trim: "#ffe3d6",
+  },
+  phantom: {
+    name: "Freezer Phantom", weapon: "Brain-Freeze Beam",
+    hp: 26, atk: 11, def: 3, spd: 9, move: 5, minRange: 2, maxRange: 3,
+    hit: 90, crit: 12, robe: "#4fa8c9", trim: "#e3f6fc",
+  },
+  greasefire: {
+    name: "The Grease Fire", weapon: "Flashover",
+    hp: 54, atk: 13, def: 4, spd: 6, move: 4, minRange: 1, maxRange: 2,
+    hit: 87, crit: 10, robe: "#ff7b1c", trim: "#ffe8d6", boss: true,
   },
 };
 
@@ -120,7 +159,20 @@ export const HERO_ROSTER = [
   { id: "lina", cls: "patissier", name: "Lina" },
   { id: "theo", cls: "saucier", name: "Theo" },
   { id: "june", cls: "expediter", name: "June" },
+  { id: "yuki", cls: "sushichef", name: "Yuki" },
+  { id: "pia", cls: "barista", name: "Pia" },
+  { id: "bruno", cls: "baker", name: "Bruno" },
 ];
+
+// Depth numbers shown on screen and in the README derive from the
+// tables above (special terrains exclude plain tile floor), so the
+// claim can never drift from the code that implements it.
+export const DEPTH = {
+  chefs: Object.keys(HERO_CLASSES).length,
+  foes: Object.keys(ENEMY_TYPES).length,
+  terrains: Object.keys(TERRAIN).length - 1,
+  abilities: Object.keys(HERO_CLASSES).length,
+};
 
 export function classOf(unit) {
   return unit.side === "hero" ? HERO_CLASSES[unit.cls] : ENEMY_TYPES[unit.cls];

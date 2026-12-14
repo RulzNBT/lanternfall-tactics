@@ -1,19 +1,19 @@
 // Combat maths and resolution: forecasts the player can trust, strikes
-// with honest miss reasons, counterattacks, the five chef abilities and
-// the combo statuses they set up — SEASONED (+4 on the next hit) and
-// CHILLED (slower, so fast chefs strike twice).
+// with honest miss reasons, counterattacks, the eight chef abilities and
+// the combo statuses they set up — SEASONED (+4 on the next hit),
+// CHILLED (slower, so fast chefs strike twice), BLINDED (-35 hit),
+// HASTED (+4 SPD, +2 move), sourdough shields and the heat meter.
 
 import { classOf, manhattan, inBoard } from "./config.js";
 import {
   terrainAt, unitAt, roll, pushLog, checkEnd, canHitFrom,
+  effectiveSpeed, applyDamage, explodeBarrel,
 } from "./state.js";
+
+export { effectiveSpeed };
 
 function clampHit(value) {
   return Math.max(5, Math.min(100, Math.round(value)));
-}
-
-export function effectiveSpeed(unit) {
-  return unit.spd - (unit.chilledTurns > 0 ? 4 : 0);
 }
 
 // One-directional forecast: attacker standing at (fromX, fromY) striking
@@ -38,8 +38,15 @@ export function strikeForecast(state, attacker, defender, fromX, fromY, opts) {
     damage += 4;
     notes.push("SEASONED: +4 combo damage");
   }
+  if (attacker.side === "hero" && state.fireRound === state.round) {
+    damage += 2;
+    notes.push("ON FIRE: +2 damage");
+  }
   if (defTerrain.def > 0) notes.push(defTerrain.name + " +" + defTerrain.def + " DEF");
   if (flatBonus > 0) notes.push("Charge +" + flatBonus + " DMG");
+  if (defender.shield > 0) {
+    notes.push("Sourdough shield absorbs " + defender.shield);
+  }
 
   let hit = attacker.hit - defTerrain.evade;
   if (defTerrain.evade > 0) notes.push(defTerrain.name + " +" + defTerrain.evade + " evade");
@@ -47,7 +54,18 @@ export function strikeForecast(state, attacker, defender, fromX, fromY, opts) {
     hit += 10;
     notes.push("Prep counter +10 hit, +1 range");
   }
-  if (options.ability) hit = 92 - Math.floor(defTerrain.evade / 2);
+  if (atkTerrain.obscures) {
+    hit -= 10;
+    notes.push("Flour cloud in the eyes: -10 hit");
+  }
+  if (attacker.blindedTurns > 0) {
+    hit -= 35;
+    notes.push("BLINDED: -35 hit");
+  }
+  if (options.ability) {
+    hit = 92 - Math.floor(defTerrain.evade / 2) -
+      (attacker.blindedTurns > 0 ? 35 : 0);
+  }
 
   const spdGap = effectiveSpeed(attacker) - effectiveSpeed(defender);
   const strikes = options.single ? 1 : (spdGap >= 4 ? 2 : 1);
@@ -63,7 +81,7 @@ export function strikeForecast(state, attacker, defender, fromX, fromY, opts) {
     hit: clampHit(hit),
     crit: attacker.crit,
     strikes,
-    lethal: damage * strikes >= defender.hp,
+    lethal: damage * strikes >= defender.hp + (defender.shield || 0),
     notes,
     defTerrainName: defTerrain.name,
   };
@@ -74,7 +92,8 @@ export function forecast(state, attacker, defender, fromX, fromY, opts) {
   const options = opts || {};
   const attack = strikeForecast(state, attacker, defender, fromX, fromY, options);
   let counter = null;
-  const defenderSurvives = attack.damage * attack.strikes < defender.hp;
+  const defenderSurvives =
+    attack.damage * attack.strikes < defender.hp + (defender.shield || 0);
   if (!options.noCounter && defenderSurvives &&
       canHitFrom(state, defender, defender.x, defender.y,
         { x: fromX, y: fromY })) {
@@ -86,18 +105,6 @@ export function forecast(state, attacker, defender, fromX, fromY, opts) {
     counter.defTerrainName = terrainAt(state, fromX, fromY).name;
   }
   return { attack, counter, fromX, fromY };
-}
-
-function applyDamage(state, target, amount, events, label) {
-  target.hp -= amount;
-  events.push({ unit: target, amount: -amount, label: label || String(amount) });
-  if (target.hp <= 0 && target.alive) {
-    target.hp = 0;
-    target.alive = false;
-    if (target.side === "enemy") state.foesFelled += 1;
-    events.push({ unit: target, amount: 0, label: "86'D!" });
-    pushLog(state, target.name + " is 86'd — off the menu!", target.side === "hero" ? "bad" : "good");
-  }
 }
 
 function resolveStrikes(state, attacker, defender, fc, events, verb) {
@@ -131,6 +138,17 @@ function resolveStrikes(state, attacker, defender, fc, events, verb) {
       events.push({ unit: defender, amount: 0, label: "SEASONED" });
       pushLog(state, defender.name + " is SEASONED — next hit deals +4.", "good");
     }
+    // A freezer phantom's beam chills; the grease fire sets simmering.
+    if (attacker.cls === "phantom" && defender.alive) {
+      defender.chilledTurns = Math.max(defender.chilledTurns, 2);
+      events.push({ unit: defender, amount: 0, label: "CHILLED" });
+      pushLog(state, defender.name + " is CHILLED by the brain-freeze beam.", "bad");
+    }
+    if (attacker.cls === "greasefire" && defender.alive) {
+      defender.burnTurns = Math.max(defender.burnTurns, 1);
+      events.push({ unit: defender, amount: 0, label: "SIMMERING" });
+      pushLog(state, defender.name + " is set simmering by the flashover.", "bad");
+    }
   }
 }
 
@@ -159,7 +177,7 @@ export function abilityTargetKind(unit) {
   const id = classOf(unit).ability.id;
   if (id === "panslam") return "self";
   if (id === "kebab") return "foe";
-  if (id === "service") return "ally";
+  if (id === "service" || id === "espresso" || id === "shield") return "ally";
   return "tile";
 }
 
@@ -184,11 +202,11 @@ export function abilityArea(state, unit, tx, ty) {
         if (inBoard(tx + dx, ty + dy)) tiles.push({ x: tx + dx, y: ty + dy });
       }
     }
-  } else if (id === "saucesplash") {
+  } else if (id === "saucesplash" || id === "wasabi") {
     for (const [dx, dy] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) {
       if (inBoard(tx + dx, ty + dy)) tiles.push({ x: tx + dx, y: ty + dy });
     }
-  } else if (id === "service") {
+  } else if (id === "service" || id === "espresso" || id === "shield") {
     tiles.push({ x: tx, y: ty });
   }
   return tiles;
@@ -206,11 +224,15 @@ export function abilityTargetLegal(state, unit, tx, ty) {
       (tx === unit.x || ty === unit.y);
   }
   if (id === "sugarstorm") return dist >= 2 && dist <= 3;
-  if (id === "saucesplash") return dist >= 1 && dist <= 2;
+  if (id === "saucesplash" || id === "wasabi") return dist >= 1 && dist <= 2;
   if (id === "service") {
     const target = unitAt(state, tx, ty);
     return !!target && target.side === unit.side && dist <= 2 &&
       target.hp < target.maxHp;
+  }
+  if (id === "espresso" || id === "shield") {
+    const target = unitAt(state, tx, ty);
+    return !!target && target.side === unit.side && dist <= 2;
   }
   return false;
 }
@@ -226,7 +248,11 @@ function shoveFoe(state, slammer, foe, events) {
   const dx = Math.sign(foe.x - slammer.x), dy = Math.sign(foe.y - slammer.y);
   const nx = foe.x + dx, ny = foe.y + dy;
   const dest = inBoard(nx, ny) ? terrainAt(state, nx, ny) : null;
-  if (dest && dest.passable && !unitAt(state, nx, ny)) {
+  if (dest && dest.explosive) {
+    pushLog(state, foe.name + " is shoved into an oil barrel!", "good");
+    explodeBarrel(state, nx, ny, events);
+    checkEnd(state);
+  } else if (dest && dest.passable && !unitAt(state, nx, ny)) {
     foe.x = nx; foe.y = ny;
     events.push({ unit: foe, amount: 0, label: "SHOVED!" });
     pushLog(state, foe.name + " is shoved onto the " + dest.name + "!", "good");
@@ -256,6 +282,9 @@ export function resolveAbility(state, unit, tx, ty) {
       shoveFoe(state, unit, foe, events);
     }
     if (!foes.length) pushLog(state, "Pan Slam finds no foe in reach.", "info");
+    for (const tile of abilityArea(state, unit, unit.x, unit.y)) {
+      explodeBarrel(state, tile.x, tile.y, events);
+    }
   } else if (ability.id === "kebab") {
     const area = abilityArea(state, unit, tx, ty);
     pushLog(state, unit.name + " drives the kebab skewer through!", "good");
@@ -268,23 +297,31 @@ export function resolveAbility(state, unit, tx, ty) {
       });
       resolveStrikes(state, unit, foe, fc, events, "skewers");
     });
-  } else if (ability.id === "sugarstorm" || ability.id === "saucesplash") {
+  } else if (ability.id === "sugarstorm" || ability.id === "saucesplash" ||
+      ability.id === "wasabi") {
     const isSauce = ability.id === "saucesplash";
-    pushLog(state, unit.name + (isSauce ? " splashes sauce everywhere!" : " calls a Sugar Storm!"), "good");
+    const isWasabi = ability.id === "wasabi";
+    pushLog(state, unit.name + (isSauce ? " splashes sauce everywhere!"
+      : isWasabi ? " bursts a wasabi bomb!" : " calls a Sugar Storm!"), "good");
     const area = abilityArea(state, unit, tx, ty);
     for (const foe of foesIn(area)) {
       const fc = strikeForecast(state, unit, foe, unit.x, unit.y, {
         dmgMult: isSauce ? 1 : 0.6, single: true, ability: true,
         ignoreHalfDef: isSauce,
       });
-      const before = foe.hp;
-      resolveStrikes(state, unit, foe, fc, events, isSauce ? "sauces" : "frosts");
-      if (foe.alive && foe.hp < before) {
+      const before = foe.hp + foe.shield;
+      resolveStrikes(state, unit, foe, fc, events,
+        isSauce ? "sauces" : isWasabi ? "blinds" : "frosts");
+      if (foe.alive && foe.hp + foe.shield < before) {
         if (isSauce) {
           foe.seasoned = true;
           foe.burnTurns = 2;
           events.push({ unit: foe, amount: 0, label: "SEASONED" });
           pushLog(state, foe.name + " is SEASONED and simmering (2 turns).", "good");
+        } else if (isWasabi) {
+          foe.blindedTurns = 2;
+          events.push({ unit: foe, amount: 0, label: "BLINDED" });
+          pushLog(state, foe.name + " is BLINDED — eyes streaming (-35 hit).", "good");
         } else {
           foe.chilledTurns = 2;
           events.push({ unit: foe, amount: 0, label: "CHILLED" });
@@ -298,6 +335,30 @@ export function resolveAbility(state, unit, tx, ty) {
         if (ch === "." || ch === "C" || ch === "^") state.terrain[tile.y][tile.x] = "s";
       }
       pushLog(state, "Sauce spill spreads: slippery ground (+15 evade, slow).", "info");
+    }
+    // Any oil barrel caught in the blast goes up with it.
+    for (const tile of area) explodeBarrel(state, tile.x, tile.y, events);
+  } else if (ability.id === "espresso") {
+    const ally = unitAt(state, tx, ty);
+    if (ally) {
+      const healed = Math.min(6, ally.maxHp - ally.hp);
+      ally.hp += healed;
+      ally.chilledTurns = 0;
+      ally.blindedTurns = 0;
+      ally.hastedTurns = 2;
+      events.push({ unit: ally, amount: healed, label: "HASTED!" });
+      pushLog(state, unit.name + " slides a double espresso to " + ally.name +
+        " (+" + healed + " HP, HASTED +4 SPD/+2 move).", "good");
+    }
+  } else if (ability.id === "shield") {
+    const ally = unitAt(state, tx, ty);
+    if (ally) {
+      const healed = Math.min(4, ally.maxHp - ally.hp);
+      ally.hp += healed;
+      ally.shield = Math.max(ally.shield, 12);
+      events.push({ unit: ally, amount: healed, label: "SHIELD 12" });
+      pushLog(state, unit.name + " crusts " + ally.name +
+        " in sourdough (shield 12, +" + healed + " HP).", "good");
     }
   } else if (ability.id === "service") {
     const ally = unitAt(state, tx, ty);

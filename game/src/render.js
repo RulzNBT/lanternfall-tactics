@@ -7,10 +7,16 @@
 
 import {
   VIEW_W, VIEW_H, COLS, ROWS, TILE, BOARD_X, BOARD_Y, HUD_X, HUD_W,
-  COLORS, classOf, tileHash,
+  COLORS, classOf, tileHash, DEPTH, HERO_ROSTER,
 } from "./config.js";
 import { terrainAt, unitAt, currentUnit, livingHeroes, livingEnemies } from "./state.js";
-import { strikeForecast } from "./combat.js";
+import { strikeForecast, chargeBonus } from "./combat.js";
+import { CHAPTERS, ACTS } from "./maps.js";
+import { chooseAction } from "./ai.js";
+
+// The depth claim, derived from the tables so it cannot drift.
+const DEPTH_LINE = CHAPTERS.length + " services · " + DEPTH.chefs +
+  " chefs · " + DEPTH.foes + " foe kinds · " + DEPTH.terrains + " terrains";
 
 const SERIF = "Georgia, 'Times New Roman', serif";
 const SANS = "'Segoe UI', system-ui, sans-serif";
@@ -138,6 +144,34 @@ function drawClassGlyph(ctx, clsId, cx, cy, s, color) {
   } else if (clsId === "sprite") {
     ctx.beginPath(); ctx.moveTo(-6, 5); ctx.lineTo(0, -6); ctx.stroke();
     ctx.beginPath(); ctx.moveTo(6, 5); ctx.lineTo(0, -6); ctx.stroke();
+  } else if (clsId === "sushichef") {
+    ctx.beginPath(); ctx.moveTo(-6, 5); ctx.lineTo(5, -6); ctx.stroke();
+    ctx.beginPath(); ctx.arc(4.5, 4.5, 3.6, 0, Math.PI * 2); ctx.fill();
+  } else if (clsId === "barista") {
+    roundedPath(ctx, -5, -3, 10, 9, 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(6.5, 1, 3.2, -1.2, 1.2); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(-2.5, -6); ctx.quadraticCurveTo(-4, -9, -2, -11); ctx.stroke();
+  } else if (clsId === "baker") {
+    ctx.beginPath(); ctx.ellipse(0, 1, 7.5, 5, -0.3, 0, Math.PI * 2); ctx.fill();
+    ctx.lineWidth = 1.6;
+    for (const o of [-3.4, 0, 3.4]) {
+      ctx.beginPath(); ctx.moveTo(o - 1.6, -2.6); ctx.lineTo(o + 1.6, 0.4); ctx.stroke();
+    }
+  } else if (clsId === "tomato") {
+    ctx.beginPath(); ctx.arc(0, 1.5, 6.4, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(0, -4.5); ctx.quadraticCurveTo(2, -8.5, 5.5, -8); ctx.stroke();
+  } else if (clsId === "phantom") {
+    ctx.beginPath();
+    ctx.moveTo(-6, 7); ctx.lineTo(-6, -2); ctx.arc(0, -2, 6, Math.PI, 0);
+    ctx.lineTo(6, 7); ctx.lineTo(3, 4); ctx.lineTo(0, 7); ctx.lineTo(-3, 4);
+    ctx.closePath(); ctx.fill();
+  } else if (clsId === "greasefire") {
+    ctx.beginPath();
+    ctx.moveTo(0, -8.5);
+    ctx.bezierCurveTo(5.5, -2, 7, 2, 4.5, 6);
+    ctx.bezierCurveTo(2.5, 8.5, -2.5, 8.5, -4.5, 6);
+    ctx.bezierCurveTo(-7, 2, -4, -3, 0, -8.5);
+    ctx.closePath(); ctx.fill();
   } else if (clsId === "critic") {
     ctx.beginPath();
     for (let i = 0; i < 10; i++) {
@@ -213,11 +247,11 @@ function drawTopBar(ctx, state, ui) {
   ctx.fill(); ctx.stroke();
   text(ctx, info, VIEW_W - 38, 31, 15.5, COLORS.ink, "right", true);
 
-  text(ctx, "TURN ORDER", 24, 68, 12, COLORS.dim, "left", true);
+  text(ctx, "ORDER", 24, 68, 12, COLORS.dim, "left", true);
   const queueUnits = state.queue
     .map((uid) => state.units.find((u) => u.uid === uid))
     .filter((u) => u && u.alive);
-  const areaX = 118, areaW = VIEW_W - 24 - areaX;
+  const areaX = 74, areaW = VIEW_W - 24 - areaX;
   const chipW = Math.min(104, Math.floor(areaW / Math.max(1, queueUnits.length)) - 5);
   queueUnits.forEach((unit, i) => {
     const x = areaX + i * (chipW + 5), y = 46, h = 38;
@@ -235,7 +269,8 @@ function drawTopBar(ctx, state, ui) {
     ctx.lineWidth = 1.6; ctx.stroke();
     drawClassGlyph(ctx, unit.cls, x + 14, y + 15, 0.85, "#ffffff");
     const shortKind = { gremlin: "Grem", chili: "Chili", stockpot: "Pot",
-      sprite: "Sprite", critic: "Critic" }[unit.cls];
+      sprite: "Sprite", critic: "Critic", tomato: "Tomato",
+      phantom: "Phantom", greasefire: "Grease" }[unit.cls];
     const suffix = / [A-Z]$/.test(unit.name) ? " " + unit.name.slice(-1) : "";
     const label = unit.side === "hero" ? unit.name : shortKind + suffix;
     ctx.font = "700 12px " + SANS;
@@ -444,6 +479,57 @@ function drawTile(ctx, state, x, y, ui) {
     ctx.stroke();
     ctx.fillStyle = "rgba(255,255,255,0.8)";
     ctx.beginPath(); ctx.arc(cx + 12, cy + 10, 2.2, 0, Math.PI * 2); ctx.fill();
+  } else if (ch === "f") {
+    // Freezer frost: pale ice sheet, cracks, snow sparkle. Chills.
+    const g = ctx.createLinearGradient(px, py, px + TILE, py + TILE);
+    g.addColorStop(0, "rgba(210,240,250,0.95)");
+    g.addColorStop(1, "rgba(140,205,230,0.95)");
+    ctx.fillStyle = g;
+    roundedPath(ctx, px + 3, py + 3, TILE - 6, TILE - 6, 8); ctx.fill();
+    ctx.strokeStyle = "rgba(255,255,255,0.9)"; ctx.lineWidth = 1.7; ctx.lineCap = "round";
+    for (let i = 0; i < 3; i++) {
+      const sx = px + 14 + tileHash(x + i, y) * 40;
+      const sy = py + 14 + tileHash(x, y + i) * 40;
+      ctx.beginPath();
+      ctx.moveTo(sx - 6, sy); ctx.lineTo(sx + 6, sy);
+      ctx.moveTo(sx, sy - 6); ctx.lineTo(sx, sy + 6);
+      ctx.moveTo(sx - 4, sy - 4); ctx.lineTo(sx + 4, sy + 4);
+      ctx.moveTo(sx + 4, sy - 4); ctx.lineTo(sx - 4, sy + 4);
+      ctx.stroke();
+    }
+    text(ctx, "❄", cx, py + TILE - 7, 13, "#2e7f96", "center", true);
+  } else if (ch === "p") {
+    // Flour cloud: soft white drifts. Hides whoever stands in it.
+    ctx.fillStyle = "rgba(255,252,245,0.92)";
+    for (const [ox, oy, r] of [[-14, 8, 17], [12, 10, 19], [0, -8, 20], [-16, -12, 13], [17, -13, 12]]) {
+      ctx.beginPath(); ctx.arc(cx + ox, cy + oy, r, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.strokeStyle = "rgba(200,180,150,0.7)"; ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.arc(cx, cy - 8, 20, Math.PI * 1.05, Math.PI * 1.6); ctx.stroke();
+    ctx.fillStyle = "rgba(217,180,130,0.8)";
+    for (let i = 0; i < 6; i++) {
+      ctx.beginPath();
+      ctx.arc(px + 12 + tileHash(x * 2 + i, y) * 44,
+        py + 12 + tileHash(x, y * 2 + i) * 44, 1.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (ch === "b") {
+    // Oil barrel: rusty drum with a flame warning. Explosive.
+    ctx.fillStyle = "rgba(51,36,26,0.22)";
+    ctx.beginPath(); ctx.ellipse(cx, cy + 24, 21, 6, 0, 0, Math.PI * 2); ctx.fill();
+    const g = ctx.createLinearGradient(cx - 19, cy, cx + 19, cy);
+    g.addColorStop(0, "#8a4b2a"); g.addColorStop(0.45, "#c96f3a"); g.addColorStop(1, "#7a3f20");
+    ctx.fillStyle = g;
+    roundedPath(ctx, cx - 19, cy - 25, 38, 50, 7); ctx.fill();
+    ctx.strokeStyle = "#5a2f16"; ctx.lineWidth = 2; ctx.stroke();
+    ctx.fillStyle = "#e8a06a";
+    ctx.beginPath(); ctx.ellipse(cx, cy - 25, 19, 6, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = "rgba(90,47,22,0.8)"; ctx.lineWidth = 3;
+    for (const ry of [cy - 10, cy + 8]) {
+      ctx.beginPath(); ctx.moveTo(cx - 19, ry); ctx.lineTo(cx + 19, ry); ctx.stroke();
+    }
+    text(ctx, "🔥", cx, cy + 4, 19, "#ffd66e", "center", true);
+    text(ctx, "OIL", cx, cy + 21, 10.5, "#ffe8d6", "center", true);
   }
 }
 
@@ -631,6 +717,36 @@ function drawChefHat(ctx, clsId, cx, cy, robe) {
     ctx.beginPath();
     ctx.moveTo(cx + 6, cy - 16); ctx.lineTo(cx - 1, cy - 20); ctx.lineTo(cx - 1, cy - 11);
     ctx.closePath(); ctx.fill();
+  } else if (clsId === "sushichef") {
+    // Hachimaki headband with tails.
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(cx - 12, cy - 13, 24, 7);
+    ctx.fillStyle = robe;
+    ctx.beginPath(); ctx.arc(cx, cy - 9.5, 3.6, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath();
+    ctx.moveTo(cx - 12, cy - 11); ctx.lineTo(cx - 20, cy - 4); ctx.lineTo(cx - 13, cy - 3);
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = "#2e2a4f";
+    ctx.beginPath(); ctx.arc(cx, cy - 15, 8, Math.PI, 0); ctx.closePath(); ctx.fill();
+  } else if (clsId === "barista") {
+    // Flat cap + coffee-bean pin.
+    ctx.fillStyle = robe;
+    ctx.beginPath(); ctx.ellipse(cx, cy - 11, 13, 7.5, 0, Math.PI, 0); ctx.closePath(); ctx.fill();
+    roundedPath(ctx, cx - 5, cy - 13, 21, 4.5, 2); ctx.fill();
+    ctx.fillStyle = "#f5b041";
+    ctx.beginPath(); ctx.ellipse(cx - 7, cy - 13, 3, 4.2, 0.4, 0, Math.PI * 2); ctx.fill();
+  } else if (clsId === "baker") {
+    // Puffy baker cap, wider and lower than the toque.
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath();
+    ctx.arc(cx - 9, cy - 16, 8, 0, Math.PI * 2);
+    ctx.arc(cx, cy - 20, 9.5, 0, Math.PI * 2);
+    ctx.arc(cx + 9, cy - 16, 8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillRect(cx - 12, cy - 15, 24, 6);
+    ctx.fillStyle = robe;
+    ctx.fillRect(cx - 12, cy - 11, 24, 3.4);
   }
 }
 
@@ -705,6 +821,61 @@ function drawChefWeapon(ctx, clsId, cx, cy, robe) {
     ctx.beginPath();
     ctx.moveTo(cx - 5, cy + 13); ctx.lineTo(cx + 5, cy + 13); ctx.lineTo(cx, cy + 19);
     ctx.closePath(); ctx.fill();
+  } else if (clsId === "sushichef") {
+    // Long yanagiba blade + wasabi mound on a small plate.
+    ctx.strokeStyle = "#6d4c2f"; ctx.lineWidth = 4.5;
+    ctx.beginPath(); ctx.moveTo(cx + 13, cy + 12); ctx.lineTo(cx + 19, cy + 1); ctx.stroke();
+    ctx.fillStyle = "#e8eef4";
+    ctx.beginPath();
+    ctx.moveTo(cx + 17, cy + 2); ctx.lineTo(cx + 33, cy - 24);
+    ctx.lineTo(cx + 36, cy - 25); ctx.lineTo(cx + 23, cy + 3);
+    ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = "#93a7b4"; ctx.lineWidth = 1.5; ctx.stroke();
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath(); ctx.ellipse(cx - 21, cy + 8, 12, 5, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = "#b9c6cf"; ctx.lineWidth = 1.3; ctx.stroke();
+    ctx.fillStyle = "#7cb34a";
+    ctx.beginPath(); ctx.arc(cx - 21, cy + 3, 6, Math.PI, 0); ctx.closePath(); ctx.fill();
+  } else if (clsId === "barista") {
+    // Portafilter with double spout + espresso cup.
+    ctx.strokeStyle = "#33241a"; ctx.lineWidth = 5;
+    ctx.beginPath(); ctx.moveTo(cx + 12, cy + 8); ctx.lineTo(cx + 26, cy - 4); ctx.stroke();
+    ctx.fillStyle = "#b9c6cf";
+    ctx.beginPath(); ctx.arc(cx + 27, cy - 6, 7.5, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = "#7d939f"; ctx.lineWidth = 1.8; ctx.stroke();
+    ctx.fillStyle = "#6d4c2f";
+    ctx.beginPath(); ctx.arc(cx + 27, cy - 6, 4.4, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#ffffff";
+    roundedPath(ctx, cx - 30, cy + 2, 17, 12, 3); ctx.fill();
+    ctx.strokeStyle = "#b9c6cf"; ctx.lineWidth = 1.5; ctx.stroke();
+    ctx.fillStyle = "#4c2f16";
+    ctx.beginPath(); ctx.ellipse(cx - 21.5, cy + 3, 8, 3, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = "rgba(122,92,72,0.75)"; ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(cx - 24, cy - 3); ctx.quadraticCurveTo(cx - 27, cy - 9, cx - 24, cy - 14);
+    ctx.moveTo(cx - 18, cy - 3); ctx.quadraticCurveTo(cx - 21, cy - 9, cx - 18, cy - 14);
+    ctx.stroke();
+  } else if (clsId === "baker") {
+    // Rolling pin held like a club + sourdough loaf shield.
+    ctx.save();
+    ctx.translate(cx + 21, cy - 8);
+    ctx.rotate(0.7);
+    ctx.fillStyle = "#e0aa6e";
+    roundedPath(ctx, -6, -17, 12, 34, 5); ctx.fill();
+    ctx.strokeStyle = "#a8743f"; ctx.lineWidth = 1.7; ctx.stroke();
+    ctx.fillStyle = "#a8743f";
+    roundedPath(ctx, -3, -24, 6, 8, 3); ctx.fill();
+    roundedPath(ctx, -3, 16, 6, 8, 3); ctx.fill();
+    ctx.restore();
+    ctx.fillStyle = "#d9a05b";
+    ctx.beginPath(); ctx.ellipse(cx - 21, cy + 6, 14, 11, -0.25, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = "#a8743f"; ctx.lineWidth = 2; ctx.stroke();
+    ctx.strokeStyle = "#f7ead9"; ctx.lineWidth = 2.4; ctx.lineCap = "round";
+    for (const o of [-7, 0, 7]) {
+      ctx.beginPath();
+      ctx.moveTo(cx - 21 + o - 3, cy + 1); ctx.lineTo(cx - 21 + o + 3, cy + 6);
+      ctx.stroke();
+    }
   }
 }
 
@@ -814,6 +985,77 @@ function drawFoeBody(ctx, unit, cx, cy, cls, flash) {
       ctx.closePath(); ctx.fill();
       ctx.strokeStyle = "#93a7b4"; ctx.lineWidth = 1.3; ctx.stroke();
     }
+  } else if (unit.cls === "tomato") {
+    // Bloated rotten tomato, cracks glowing, fuse stem. Explodes.
+    ctx.fillStyle = flash ? "#ffffff" : "#e4572e";
+    ctx.beginPath(); ctx.ellipse(cx, cy + 4, 21, 20, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = "#a83c1a"; ctx.lineWidth = 2.2; ctx.stroke();
+    ctx.fillStyle = "rgba(140,190,80,0.55)";
+    ctx.beginPath(); ctx.ellipse(cx - 10, cy + 14, 8, 6, 0.4, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = "#ffd66e"; ctx.lineWidth = 2.4; ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(cx - 14, cy - 8); ctx.lineTo(cx - 6, cy - 2); ctx.lineTo(cx - 11, cy + 5);
+    ctx.moveTo(cx + 13, cy + 8); ctx.lineTo(cx + 6, cy + 13); ctx.lineTo(cx + 10, cy + 19);
+    ctx.stroke();
+    ctx.fillStyle = "#43a047";
+    ctx.beginPath(); ctx.ellipse(cx, cy - 16, 11, 5.5, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = "#6d4c2f"; ctx.lineWidth = 3.4;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 18);
+    ctx.quadraticCurveTo(cx + 6, cy - 28, cx + 13, cy - 26);
+    ctx.stroke();
+    ctx.fillStyle = "#ffd66e";
+    ctx.beginPath(); ctx.arc(cx + 14, cy - 26, 3.4, 0, Math.PI * 2); ctx.fill();
+    drawFace(ctx, cx, cy - 2, "#f07a4a", true);
+  } else if (unit.cls === "phantom") {
+    // Translucent freezer ghost with icicle crown. Chills on hit.
+    ctx.fillStyle = flash ? "#ffffff" : "rgba(160,220,245,0.88)";
+    ctx.beginPath();
+    ctx.moveTo(cx - 16, cy + 27);
+    ctx.lineTo(cx - 16, cy - 8);
+    ctx.arc(cx, cy - 8, 16, Math.PI, 0);
+    ctx.lineTo(cx + 16, cy + 27);
+    ctx.lineTo(cx + 9, cy + 19); ctx.lineTo(cx + 3, cy + 27);
+    ctx.lineTo(cx - 3, cy + 19); ctx.lineTo(cx - 9, cy + 27);
+    ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = "#4fa8c9"; ctx.lineWidth = 2.2; ctx.stroke();
+    ctx.fillStyle = "#dff4fc";
+    for (const [ox, h] of [[-11, 13], [-4, 18], [4, 15], [11, 11]]) {
+      ctx.beginPath();
+      ctx.moveTo(cx + ox - 3.4, cy - 20); ctx.lineTo(cx + ox, cy - 20 - h);
+      ctx.lineTo(cx + ox + 3.4, cy - 20);
+      ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = "#8fcbe4"; ctx.lineWidth = 1.2; ctx.stroke();
+    }
+    drawFace(ctx, cx, cy - 8, "#cdeffb", true);
+    text(ctx, "❄", cx - 20, cy + 2, 17, "#4fa8c9", "center", true);
+    text(ctx, "❄", cx + 20, cy + 12, 14, "#4fa8c9", "center", true);
+  } else if (unit.cls === "greasefire") {
+    // Living flame with a pan for a hat. Ignites its floor.
+    const flick = 0;
+    void flick;
+    ctx.fillStyle = flash ? "#ffffff" : "#ff7b1c";
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 34);
+    ctx.bezierCurveTo(cx + 20, cy - 12, cx + 22, cy + 8, cx + 13, cy + 24);
+    ctx.bezierCurveTo(cx + 6, cy + 32, cx - 6, cy + 32, cx - 13, cy + 24);
+    ctx.bezierCurveTo(cx - 22, cy + 8, cx - 16, cy - 14, cx, cy - 34);
+    ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = "#c2540a"; ctx.lineWidth = 2.2; ctx.stroke();
+    ctx.fillStyle = "#ffb35c";
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 16);
+    ctx.bezierCurveTo(cx + 12, cy - 2, cx + 12, cy + 12, cx + 6, cy + 22);
+    ctx.bezierCurveTo(cx + 2, cy + 27, cx - 2, cy + 27, cx - 6, cy + 22);
+    ctx.bezierCurveTo(cx - 12, cy + 10, cx - 8, cy - 4, cx, cy - 16);
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = "#ffe3a3";
+    ctx.beginPath(); ctx.ellipse(cx, cy + 14, 7, 10, 0, 0, Math.PI * 2); ctx.fill();
+    drawFace(ctx, cx, cy + 2, "#ffd66e", true);
+    ctx.fillStyle = "#33302e";
+    ctx.beginPath(); ctx.ellipse(cx, cy - 32, 15, 5.5, -0.18, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = "#171512"; ctx.lineWidth = 4.4; ctx.lineCap = "round";
+    ctx.beginPath(); ctx.moveTo(cx + 13, cy - 34); ctx.lineTo(cx + 27, cy - 40); ctx.stroke();
   } else if (unit.cls === "critic") {
     // Tall suit, top hat, monocle, notebook with one star.
     ctx.fillStyle = flash ? "#ffffff" : "#2e2a4f";
@@ -858,14 +1100,29 @@ function drawFoeBody(ctx, unit, cx, cy, cls, flash) {
   void cls;
 }
 
-// Enemy intent: a small chip naming the chef this foe is hunting
-// (nearest living chef), so the player can plan around it.
+// Enemy intent: a small chip naming the chef this foe will actually
+// hunt — the AI's own chosen target when it can strike, else the
+// nearest chef it is advancing on. Cached per board signature so the
+// AI brain is not re-run every frame.
+let intentCache = { sig: "", map: {} };
 function intentTarget(state, unit) {
   const heroes = livingHeroes(state);
   if (!heroes.length) return null;
-  return heroes.reduce((a, b) =>
-    Math.abs(unit.x - a.x) + Math.abs(unit.y - a.y) <=
-    Math.abs(unit.x - b.x) + Math.abs(unit.y - b.y) ? a : b);
+  const sig = state.units.filter((u) => u.alive)
+    .map((u) => u.uid + ":" + u.x + "," + u.y + "," + u.hp).join("|");
+  if (intentCache.sig !== sig) {
+    const map = {};
+    for (const foe of livingEnemies(state)) {
+      const action = chooseAction(state, foe);
+      const chosen = action.targetUid
+        ? state.units.find((u) => u.uid === action.targetUid) : null;
+      map[foe.uid] = chosen || heroes.reduce((a, b) =>
+        Math.abs(foe.x - a.x) + Math.abs(foe.y - a.y) <=
+        Math.abs(foe.x - b.x) + Math.abs(foe.y - b.y) ? a : b);
+    }
+    intentCache = { sig, map };
+  }
+  return intentCache.map[unit.uid] || null;
 }
 
 function drawUnit(ctx, state, unit, ui) {
@@ -943,6 +1200,9 @@ function drawUnit(ctx, state, unit, ui) {
   if (unit.seasoned) badge("#e67e22", "S");
   if (unit.chilledTurns > 0) badge("#5b9bd5", "❄");
   if (unit.burnTurns > 0) badge("#d93a2b", "🔥");
+  if (unit.blindedTurns > 0) badge("#43a047", "👁");
+  if (unit.hastedTurns > 0) badge("#b86e0a", "⚡");
+  if (unit.shield > 0) badge("#a8743f", "🛡");
 
   // Intent chip for foes.
   if (unit.side === "enemy" && !state.over) {
@@ -1035,12 +1295,13 @@ function drawEffects(ctx, ui, onlyKind) {
     const t = Math.min(1, fx.t);
     const c = tileCenter(fx.x, fx.y);
     const cy = c.py - 16;
-    if (fx.kind === "saucearc" || fx.kind === "frosting") {
+    if (fx.kind === "saucearc" || fx.kind === "frosting" || fx.kind === "frostbeam") {
       const from = tileCenter(fx.fromX, fx.fromY);
       drawArcProjectile(ctx, { px: from.px, py: from.py - 24 },
         { px: c.px, py: cy }, t,
-        fx.kind === "saucearc" ? "#c43c1e" : "#f7c8dc",
-        fx.kind === "saucearc" ? "rgba(196,60,30,0.55)" : "rgba(231,122,162,0.55)");
+        fx.kind === "saucearc" ? "#c43c1e" : fx.kind === "frostbeam" ? "#a8dcf2" : "#f7c8dc",
+        fx.kind === "saucearc" ? "rgba(196,60,30,0.55)"
+          : fx.kind === "frostbeam" ? "rgba(120,200,240,0.6)" : "rgba(231,122,162,0.55)");
       if (t > 0.82) {
         effectParticles(ctx, c.px, cy, (t - 0.82) / 0.18, 9,
           fx.kind === "saucearc" ? "#e0673a" : "#f7c8dc", 26, 12);
@@ -1086,6 +1347,26 @@ function drawEffects(ctx, ui, onlyKind) {
         ctx.fill();
         if (t > 0.4) effectParticles(ctx, tc.px, tc.py, (t - 0.4) / 0.6, 5, "#e0673a", 26, 16);
       }
+    } else if (fx.kind === "wasabi") {
+      const from = tileCenter(fx.fromX, fx.fromY);
+      drawArcProjectile(ctx, { px: from.px, py: from.py - 26 },
+        { px: c.px, py: cy }, Math.min(1, t * 1.5), "#7cb34a", "rgba(124,179,74,0.55)");
+      for (const tile of fx.tiles || []) {
+        const tc = tileCenter(tile.x, tile.y);
+        ctx.fillStyle = "rgba(124,179,74," + (0.36 * (1 - t) + 0.1) + ")";
+        roundedPath(ctx, tc.px - TILE / 2 + 3, tc.py - TILE / 2 + 3, TILE - 6, TILE - 6, 8);
+        ctx.fill();
+        if (t > 0.4) effectParticles(ctx, tc.px, tc.py, (t - 0.4) / 0.6, 5, "#a8cc7e", 26, 16);
+      }
+      text(ctx, "👁", c.px, cy - 26 - t * 14, 26, "#43a047", "center", true);
+    } else if (fx.kind === "shield") {
+      ctx.strokeStyle = "rgba(168,116,63," + (1 - t * 0.6) + ")";
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(c.px, cy + 4, 26 + t * 8, Math.PI * 0.95, Math.PI * 2.05);
+      ctx.stroke();
+      effectParticles(ctx, c.px, cy + 10, t, 10, "#e0aa6e", 32, 30);
+      text(ctx, "🛡", c.px, cy - 24 - t * 16, 24, "#a8743f", "center", true);
     } else if (fx.kind === "heal") {
       effectParticles(ctx, c.px, cy + 14, t, 13, "#7fd08a", 30, 44);
       text(ctx, "✚", c.px, cy - 18 - t * 20, 26, "#2e7d32", "center", true);
@@ -1144,10 +1425,22 @@ function drawHud(ctx, state, ui) {
   // Objective with service progress and the game's true depth, once.
   panel(ctx, x, 88, w, 58);
   text(ctx, "🎯 OBJECTIVE", x + 14, 108, 13, COLORS.tomatoDeep, "left", true);
-  const progress = "Service " + (state.chapterIndex + 1) + " / 3 · Foes left " +
-    livingEnemies(state).length + " · 86'd " + state.foesFelled;
+  const progress = ACTS[Math.floor(state.chapterIndex / 3)].split(" — ")[0] +
+    " · Service " + (state.chapterIndex + 1) + "/" + CHAPTERS.length +
+    " · Foes " + livingEnemies(state).length;
   text(ctx, progress, x + w - 14, 108, 12, COLORS.dim, "right", true);
-  wrap(ctx, state.chapter.objective, x + 14, 126, w - 28, 13.5, COLORS.ink, 16, 2);
+  wrap(ctx, state.chapter.objective, x + 14, 126, w - 118, 13, COLORS.ink, 15, 2);
+  // Heat meter: five KOs set the kitchen ON FIRE (+2 chef damage).
+  const onFire = state.fireRound === state.round;
+  text(ctx, onFire ? "🔥 ON FIRE +2" : "HEAT", x + w - 14, 126, 12,
+    onFire ? COLORS.tomatoDeep : COLORS.dim, "right", true);
+  for (let i = 0; i < 5; i++) {
+    ctx.fillStyle = onFire || i < state.heat ? "#ff7b1c" : "#e8dcc4";
+    ctx.beginPath();
+    ctx.arc(x + w - 86 + i * 17, 136, 6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#c2540a"; ctx.lineWidth = 1.1; ctx.stroke();
+  }
 
   // Unit card: hovered unit if any, else the acting unit.
   const unit = ui.inspectUnit || currentUnit(state);
@@ -1185,7 +1478,10 @@ function drawHud(ctx, state, ui) {
       (terr.burn ? " burns " + terr.burn : "");
     const status = (unit.seasoned ? " · SEASONED+4" : "") +
       (unit.chilledTurns > 0 ? " · ❄" + unit.chilledTurns : "") +
-      (unit.burnTurns > 0 ? " · 🔥" + unit.burnTurns : "");
+      (unit.burnTurns > 0 ? " · 🔥" + unit.burnTurns : "") +
+      (unit.blindedTurns > 0 ? " · 👁BLIND" + unit.blindedTurns : "") +
+      (unit.hastedTurns > 0 ? " · ⚡HASTE" + unit.hastedTurns : "") +
+      (unit.shield > 0 ? " · 🛡" + unit.shield : "");
     if (unit.side === "hero" && cls.ability) {
       const ready = unit.cooldown === 0;
       text(ctx, "★ " + cls.ability.name + (ready ? " READY" : " in " + unit.cooldown),
@@ -1211,18 +1507,30 @@ function drawHud(ctx, state, ui) {
     text(ctx, info.unit.name + " — " + info.ability.name, x + 44, 331, 18,
       COLORS.ink, "left", true);
     wrap(ctx, info.ability.text, x + 14, 351, w - 28, 13.5, COLORS.dim, 16, 2);
-    const dmgMult = info.ability.id === "sugarstorm" ? 0.6
+    const dmgMult = info.ability.id === "sugarstorm" || info.ability.id === "wasabi" ? 0.6
       : info.ability.id === "panslam" ? 0.7 : 1;
-    if (info.caught.length) {
+    const allyTarget = ["service", "espresso", "shield"].includes(info.ability.id)
+      ? info.caughtAlly : null;
+    if (allyTarget) {
+      const effect = info.ability.id === "service" ? "+14 HP, clears simmer/chill"
+        : info.ability.id === "espresso" ? "+6 HP, HASTED +4 SPD/+2 move, clears chill/blind"
+        : "shield 12 (absorbs damage), +4 HP";
+      text(ctx, "Target chef:", x + 14, 392, 14, "#b86e0a", "left", true);
+      text(ctx, "• " + allyTarget.name + "  HP " + allyTarget.hp + "/" + allyTarget.maxHp +
+        (allyTarget.shield ? "  🛡" + allyTarget.shield : "") + "  →  " + effect,
+        x + 24, 413, 13.5, "#8a4b2a", "left", true);
+    } else if (info.caught.length) {
       text(ctx, "Caught in the gold area:", x + 14, 392, 14, "#b86e0a", "left", true);
       info.caught.slice(0, 3).forEach((foe, i) => {
         const fc = strikeForecast(state, info.unit, foe, info.unit.x, info.unit.y, {
           dmgMult, single: true, ability: true,
           ignoreHalfDef: info.ability.id === "saucesplash",
+          flatBonus: info.ability.id === "kebab" ? chargeBonus(info.unit) : 0,
         });
-        const lethal = fc.damage >= foe.hp;
+        const lethal = fc.damage >= foe.hp + foe.shield;
         const extra = info.ability.id === "saucesplash" ? "  +SEASONED"
           : info.ability.id === "sugarstorm" ? "  +❄CHILLED"
+          : info.ability.id === "wasabi" ? "  +👁BLINDED"
           : info.ability.id === "panslam" ? "  +SHOVE" : "";
         text(ctx, "• " + foe.name + "  HP " + foe.hp + "/" + foe.maxHp +
           "  →  −" + fc.damage + " DMG" + (lethal ? "  86'D!" : "") + extra,
@@ -1230,7 +1538,9 @@ function drawHud(ctx, state, ui) {
       });
     } else {
       text(ctx, info.legal ? "No foe in the gold area yet — aim again."
-        : "Aim within range; the gold area shows the effect.",
+        : ["service", "espresso", "shield"].includes(info.ability.id)
+          ? "Aim at a chef within 2 tiles."
+          : "Aim within range; the gold area shows the effect.",
         x + 14, 392, 14, COLORS.dim);
     }
   } else if (ui.forecastInfo) {
@@ -1251,7 +1561,8 @@ function drawHud(ctx, state, ui) {
     const barY = statY + 10, barW = w - 196;
     ctx.fillStyle = "#e8dcc4";
     roundedPath(ctx, x + 14, barY, barW, 11, 4); ctx.fill();
-    const after = Math.max(0, defender.hp - a.damage * a.strikes);
+    const after = Math.max(0, defender.hp -
+      Math.max(0, a.damage * a.strikes - (defender.shield || 0)));
     ctx.fillStyle = after > 0 ? "#43a047" : "#d93a2b";
     if (after > 0) {
       roundedPath(ctx, x + 14, barY, Math.max(6, barW * after / defender.maxHp), 11, 4);
@@ -1259,7 +1570,8 @@ function drawHud(ctx, state, ui) {
     }
     ctx.fillStyle = "rgba(217,58,43,0.85)";
     const lostX = x + 14 + barW * after / defender.maxHp;
-    const lostW = barW * Math.min(defender.hp, a.damage * a.strikes) / defender.maxHp;
+    const lostW = barW * Math.min(defender.hp,
+      Math.max(0, a.damage * a.strikes - (defender.shield || 0))) / defender.maxHp;
     if (lostW > 2) ctx.fillRect(lostX, barY, lostW, 11);
     text(ctx, "HP " + defender.hp + " → " + after +
       (a.lethal ? "  86'D! LETHAL" : ""),
@@ -1293,7 +1605,8 @@ function drawHud(ctx, state, ui) {
     const terr = terrainAt(state, hx, hy);
     text(ctx, "🗺 " + terr.name.toUpperCase(), x + 14, 306, 13, COLORS.tomatoDeep, "left", true);
     const lines = [];
-    if (!terr.passable) lines.push("Impassable — plan around it.");
+    if (terr.explosive) lines.push("Explosive! Abilities, shoves and bursting tomatoes set it off (6).");
+    else if (!terr.passable) lines.push("Impassable — plan around it.");
     else {
       lines.push("Move cost " + terr.cost + (terr.def ? " · +" + terr.def + " DEF" : "") +
         (terr.evade ? " · +" + terr.evade + " evade" : ""));
@@ -1303,6 +1616,8 @@ function drawHud(ctx, state, ui) {
       if (terr.name === "Tile Floor") lines.push("Open floor. No cover, no tricks.");
       if (terr.name === "Duckboard") lines.push("The only dry crossing. A chokepoint.");
       if (terr.name === "Sauce Spill") lines.push("Slippery: +15 evade, slow to cross.");
+      if (terr.frost) lines.push("Chills whoever starts a turn here. Keep moving!");
+      if (terr.obscures) lines.push("Hidden in flour: +25 evade, but -10 hit shooting out.");
     }
     lines.forEach((line, i) => text(ctx, line, x + 14, 332 + i * 20, 14, COLORS.ink));
     const occupant = unitAt(state, hx, hy);
@@ -1319,10 +1634,10 @@ function drawHud(ctx, state, ui) {
     }
   } else {
     text(ctx, "Hover the board for terrain and forecasts.", x + 14, 330, 14, COLORS.dim);
-    text(ctx, "3 services · 5 chefs · 5 foe kinds · 8 terrains",
-      x + 14, 356, 13.5, COLORS.tealDeep, "left", true);
-    wrap(ctx, "Combos: Theo SEASONS a foe (+4 next hit), Lina CHILLS it " +
-      "(fast chefs strike twice), Mara SHOVES foes onto burners.",
+    text(ctx, DEPTH_LINE, x + 14, 356, 13.5, COLORS.tealDeep, "left", true);
+    wrap(ctx, "Combos: Theo SEASONS (+4), Lina CHILLS, Yuki BLINDS, " +
+      "Pia HASTES, Bruno SHIELDS, Mara SHOVES foes onto burners and barrels. " +
+      "Five KOs set the kitchen ON FIRE.",
       x + 14, 380, w - 28, 13, COLORS.dim, 17, 3);
   }
 
@@ -1359,8 +1674,7 @@ function drawHud(ctx, state, ui) {
   // Service log, latest first.
   panel(ctx, x, 590, w, 110);
   text(ctx, "📜 SERVICE LOG", x + 14, 610, 12, COLORS.tomatoDeep, "left", true);
-  text(ctx, "3 services · 5 chefs · 5 foes · 8 terrains",
-    x + w - 14, 610, 11, COLORS.dim, "right", true);
+  text(ctx, DEPTH_LINE, x + w - 14, 610, 11, COLORS.dim, "right", true);
   state.log.slice(0, 5).forEach((entry, i) => {
     const color = entry.kind === "good" ? "#2e7d32"
       : entry.kind === "bad" ? "#b03a2a" : COLORS.dim;
@@ -1428,10 +1742,11 @@ function drawOverlay(ctx, state, ui) {
     o.kind === "defeat" ? COLORS.tomatoDeep : COLORS.tealDeep, "center", true, SERIF);
   wrap(ctx, o.message, bx + 60, by + 106, bw - 120, 15.5, COLORS.ink, 21, 3);
   const stats = [
-    ["Services cleared", (state.over === "victory" ? state.chapterIndex + 1 : state.chapterIndex) + " / 3"],
+    ["Services cleared", (state.over === "victory" ? state.chapterIndex + 1 : state.chapterIndex) +
+      " / " + CHAPTERS.length],
     ["Rounds this service", String(state.round)],
     ["Foes 86'd this service", String(state.foesFelled)],
-    ["Chefs standing", livingHeroes(state).length + " / 5"],
+    ["Chefs standing", livingHeroes(state).length + " / " + HERO_ROSTER.length],
   ];
   stats.forEach(([label, value], i) => {
     const sy = by + 178 + i * 27;
@@ -1488,7 +1803,7 @@ export function draw(ctx, state, ui) {
   drawHud(ctx, state, ui);
   text(ctx,
     "Click teal: move · Click ringed foe: strike · Q ability · Space wait · WASD + Enter · Tab chef · Esc cancel · M mute",
-    BOARD_X, VIEW_H - 6, 12, COLORS.dim);
+    BOARD_X, VIEW_H - 7, 11.5, COLORS.dim);
   drawBanner(ctx, state, ui);
   drawOverlay(ctx, state, ui);
   drawEffects(ctx, ui, "clocheburst");
