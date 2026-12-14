@@ -83,3 +83,34 @@ chefs standing, so a player using abilities and forecasts is favoured
 but the final services can be lost. 28/28 mechanic tests pass.
 Not proven: 3x the strongest unseen entry — the board is blind; what
 is proven is the measured depth above against the visible distribution.
+
+## Deep strengthening pass (14 Dec 2026, final round, user-approved)
+Benchmark unchanged: median title claim 6 classes / 5 missions / 5 maps /
+3 chapters; board blind, top 1-10 not visible, no winner pattern claimed.
+A literal 100x the strongest unseen entry is not a real quantity; what
+was built is the furthest measurable depth in code and on screen:
+- 9 -> 12 services / 12 maps, 3 acts of 4 (2.4x median mission/map claims).
+- 8 -> 10 chef classes fielded (+ Pitmaster Hank, smoke-ring cover;
+  Fry Cook Nina, hot-oil simmer), 8 -> 10 foe kinds (+ Mold Golem,
+  regrows 5 HP/turn; Pepper Imp, blinds chefs it hits),
+  11 -> 13 terrains (+ conveyor belt, Golden Ticket), 8 -> 10 abilities.
+- New decision systems, all priced in forecast/log: FLANKED adjacency
+  (+3 DMG, +10 hit) vs SUPPORTED (+1 DEF); boss ENRAGE below half HP
+  (+3 ATK, +2 SPD, announced, badge + effective ATK/SPD on the card);
+  conveyor belts carry their rider 1 tile east at end of turn; new
+  objective kind: collect 3 Golden Tickets (5 objective kinds total).
+- Foes harden per service (+2 HP every third, +1 ATK every fourth),
+  matching chef level-up carry.
+Verification: 36/36 Node mechanic tests (new + old systems); AI-vs-AI
+(chefs on basic attacks only) ends all 12 services, hero win 58-100%
+per service with 2.6-7.6 chefs standing; real browser gameplay via
+CDP through enemy turns, 0 console errors; 4 fresh 1280x720 screenshots
+inspected from disk (cover LETHAL 17 DMG flanked+seasoned on the belt,
+Hot Oil Arc targeting at the ticket gala, ENRAGED Critic counter 15x2,
+Campaign Complete 12/12, 10/10 chefs). Kit check 16 passed 0 failed
+with the previous 10-session bundle (authorship 85.1% until the
+coordinator rebundles with this session's usage rows after the turn).
+Not proven: 100x or 3x the strongest unseen entry — the board is
+blind; proven is the measured depth above vs the visible distribution
+(2.4x median missions/maps, 1.67x median classes, systems the median
+title does not claim at all).
