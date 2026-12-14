@@ -37,12 +37,16 @@ function makeUnit(side, cls, name, x, y, bonus) {
   };
 }
 
-function makeEnemy(cls, x, y, nameCounts) {
+function makeEnemy(cls, x, y, nameCounts, chapterIndex) {
   const baseName = ENEMY_TYPES[cls].name;
   nameCounts[cls] = (nameCounts[cls] || 0) + 1;
   const label = ENEMY_TYPES[cls].boss ? baseName
     : baseName + " " + String.fromCharCode(64 + nameCounts[cls]);
-  return makeUnit("enemy", cls, label, x, y, null);
+  // Foes harden as the campaign deepens (+2 HP every third service,
+  // +1 ATK every fourth), matching the chefs' level-up carry.
+  const bonus = { hp: Math.round((chapterIndex || 0) * 2 / 3),
+    atk: Math.floor((chapterIndex || 0) / 4), level: 1 };
+  return makeUnit("enemy", cls, label, x, y, bonus);
 }
 
 // carry: { heroId: {hp, atk, level} } level-up bonuses kept between chapters.
@@ -58,7 +62,7 @@ export function createGame(chapterIndex, carry) {
   }
   const nameCounts = {};
   for (const [cls, x, y] of chapter.enemies) {
-    units.push(makeEnemy(cls, x, y, nameCounts));
+    units.push(makeEnemy(cls, x, y, nameCounts, chapterIndex));
   }
   const state = {
     chapterIndex,
@@ -73,6 +77,7 @@ export function createGame(chapterIndex, carry) {
     heat: 0, // KOs fill the heat meter; at 5 the kitchen is ON FIRE
     fireRound: -1,
     reinforcementsArrived: !chapter.reinforcements,
+    ticketsCollected: 0,
     over: null, // "victory" | "defeat"
     rngState: (987654321 + chapterIndex * 12345) | 0,
   };
@@ -83,9 +88,16 @@ export function createGame(chapterIndex, carry) {
 
 // Chill slows, espresso hastes — both move initiative and decide who
 // strikes twice, so every system reads speed through here.
+// Boss phase: below half HP a boss ENRAGES (+3 ATK in combat, +2 SPD
+// here). Derived from HP so a posed or wounded boss is always honest.
+export function isEnraged(unit) {
+  const cls = unit.side === "enemy" ? ENEMY_TYPES[unit.cls] : null;
+  return !!(cls && cls.boss && unit.alive && unit.hp * 2 < unit.maxHp);
+}
+
 export function effectiveSpeed(unit) {
   return unit.spd - (unit.chilledTurns > 0 ? 4 : 0) +
-    (unit.hastedTurns > 0 ? 4 : 0);
+    (unit.hastedTurns > 0 ? 4 : 0) + (isEnraged(unit) ? 2 : 0);
 }
 
 export function effectiveMove(unit) {
@@ -227,6 +239,7 @@ export function pushLog(state, text, kind) {
 // always counts — no matter what dealt the final point.
 
 export function applyDamage(state, target, amount, events, label) {
+  const wasEnraged = isEnraged(target);
   let remaining = amount;
   if (target.shield > 0 && remaining > 0) {
     const absorbed = Math.min(target.shield, remaining);
@@ -241,6 +254,10 @@ export function applyDamage(state, target, amount, events, label) {
     events.push({ unit: target, amount: -remaining, label: label || String(remaining) });
   }
   if (target.hp <= 0 && target.alive) killUnit(state, target, events);
+  else if (!wasEnraged && isEnraged(target)) {
+    events.push({ unit: target, amount: 0, label: "ENRAGED!" });
+    pushLog(state, target.name + " is ENRAGED below half HP: +3 ATK, +2 SPD!", "bad");
+  }
 }
 
 function killUnit(state, unit, events) {
@@ -311,7 +328,7 @@ export function spawnReinforcements(state) {
       }
     }
     if (!spot) continue;
-    const unit = makeEnemy(cls, spot.x, spot.y, state.nameCounts);
+    const unit = makeEnemy(cls, spot.x, spot.y, state.nameCounts, state.chapterIndex);
     state.units.push(unit);
     events.push({ unit, amount: 0, label: "REINFORCEMENT!" });
   }
@@ -352,6 +369,12 @@ export function startOfTurn(state, unit) {
     pushLog(state, unit.name + " simmers for 3.", "bad");
     applyDamage(state, unit, 3, events, "Simmer 3");
   }
+  if (unit.cls === "moldgolem" && unit.alive && unit.hp < unit.maxHp) {
+    const regrown = Math.min(5, unit.maxHp - unit.hp);
+    unit.hp += regrown;
+    events.push({ unit, amount: regrown, label: "REGROW +" + regrown });
+    pushLog(state, unit.name + " regrows mold (+" + regrown + " HP). Burst it down fast!", "bad");
+  }
   if (terrain.heal && unit.alive && unit.hp < unit.maxHp) {
     const healed = Math.min(terrain.heal, unit.maxHp - unit.hp);
     unit.hp += healed;
@@ -359,6 +382,39 @@ export function startOfTurn(state, unit) {
     pushLog(state, "The Serving Pass restores " + unit.name + " (+" + healed + ").", "good");
   }
   checkEnd(state);
+  return events;
+}
+
+// End-of-turn tile systems, shared by the player flow, the AI turns and
+// the headless simulation so they can never drift: the conveyor belt
+// carries its rider one tile east (if that tile is free and passable),
+// then a chef ending on a Golden Ticket collects it.
+export function endOfTurnTiles(state, unit) {
+  const events = [];
+  if (!unit.alive) return events;
+  const terrain = terrainAt(state, unit.x, unit.y);
+  if (terrain.conveyor) {
+    const nx = unit.x + terrain.conveyor, ny = unit.y;
+    if (inBoard(nx, ny) && terrainAt(state, nx, ny).passable &&
+        !unitAt(state, nx, ny)) {
+      unit.x = nx;
+      events.push({ unit, amount: 0, label: "CONVEYOR →" });
+      pushLog(state, "The conveyor belt carries " + unit.name + " east onto the " +
+        terrainAt(state, nx, ny).name + "!", unit.side === "hero" ? "info" : "bad");
+    } else {
+      pushLog(state, "The conveyor belt grinds under " + unit.name +
+        " — the way east is blocked.", "info");
+    }
+  }
+  if (unit.side === "hero" && state.terrain[unit.y][unit.x] === "t") {
+    state.terrain[unit.y][unit.x] = ".";
+    state.ticketsCollected += 1;
+    const need = state.chapter.win.kind === "collect" ? state.chapter.win.need : 0;
+    events.push({ unit, amount: 0, label: "TICKET " + state.ticketsCollected +
+      (need ? "/" + need : "") + "!" });
+    pushLog(state, unit.name + " collects a Golden Ticket (" +
+      state.ticketsCollected + (need ? "/" + need : "") + ")!", "good");
+  }
   return events;
 }
 
@@ -376,6 +432,10 @@ export function checkEnd(state) {
   if (win.kind === "boss" &&
       !state.units.some((u) => u.alive && u.cls === win.cls)) state.over = "victory";
   if (win.kind === "survive" && state.round > win.rounds) state.over = "victory";
+  if (win.kind === "collect") {
+    if (state.ticketsCollected >= win.need) state.over = "victory";
+    if (!wavePending && livingEnemies(state).length === 0) state.over = "victory";
+  }
   if (win.kind === "seize") {
     const holder = unitAt(state, win.x, win.y);
     if (holder && holder.side === "hero" && holder.seized) state.over = "victory";

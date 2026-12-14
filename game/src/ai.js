@@ -21,7 +21,7 @@ function scoreAttack(state, unit, tile, target) {
   if (fc.damage * fc.strikes >= target.hp + target.shield) score += 40; // secure the kill
   score += (1 - target.hp / target.maxHp) * 14; // finish the wounded
   // Soft, high-value targets: the combo setters and supports.
-  if (["saucier", "patissier", "barista", "sushichef"].includes(target.cls)) score += 5;
+  if (["saucier", "patissier", "barista", "sushichef", "frycook"].includes(target.cls)) score += 5;
   // Killing a rotten tomato up close splatters the killer's neighbours:
   // heroes avoid it, foes happily trade a tomato for chef HP.
   if (target.cls === "tomato" &&
@@ -47,6 +47,7 @@ function scoreAttack(state, unit, tile, target) {
   if (terrain.heal) score += 4;
   if (terrain.burn) score -= 7;
   if (terrain.frost) score -= 5;
+  if (terrain.conveyor) score -= 3; // the belt will move the attacker east
   return score;
 }
 
@@ -86,6 +87,20 @@ export function chooseAction(state, unit) {
     if (terrain.heal) score += 3;
     if (terrain.burn) score -= 8;
     if (terrain.frost) score -= 5;
+    if (terrain.conveyor) score -= 4;
+    // Chefs hunting Golden Tickets run for the nearest uncollected one.
+    if (unit.side === "hero" && state.chapter.win.kind === "collect") {
+      let ticketDist = 99;
+      for (let ty = 0; ty < state.terrain.length; ty++) {
+        for (let tx = 0; tx < state.terrain[ty].length; tx++) {
+          if (state.terrain[ty][tx] === "t") {
+            ticketDist = Math.min(ticketDist,
+              Math.abs(tile.x - tx) + Math.abs(tile.y - ty));
+          }
+        }
+      }
+      if (ticketDist < 99) score += (14 - ticketDist) * 2.2;
+    }
     // A tomato wants to die in a crowd of its enemies.
     if (unit.cls === "tomato") {
       score += foes.filter((f) =>

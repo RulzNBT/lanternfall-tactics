@@ -24,9 +24,9 @@ export const COLORS = {
   panelEdge: "#d8b98a",
   hero: "#177e7a",
   foe: "#d93a2b",
-  moveFill: "rgba(23, 160, 152, 0.36)",
+  moveFill: "rgba(23, 160, 152, 0.5)",
   moveEdge: "rgba(15, 92, 89, 0.9)",
-  atkFill: "rgba(217, 58, 43, 0.32)",
+  atkFill: "rgba(217, 58, 43, 0.42)",
   atkEdge: "rgba(217, 58, 43, 0.95)",
   abilityFill: "rgba(245, 140, 20, 0.62)",
   abilityEdge: "rgba(184, 110, 10, 0.95)",
@@ -49,6 +49,8 @@ export const TERRAIN = {
   f: { name: "Freezer Frost", cost: 2, def: 0, evade: 10, passable: true, frost: true },
   p: { name: "Flour Cloud", cost: 1, def: 1, evade: 25, passable: true, obscures: true },
   b: { name: "Oil Barrel", cost: 99, def: 0, evade: 0, passable: false, explosive: true },
+  ">": { name: "Conveyor Belt", cost: 1, def: 0, evade: 5, passable: true, conveyor: 1 },
+  t: { name: "Golden Ticket", cost: 1, def: 1, evade: 8, passable: true, ticket: true },
 };
 
 export const HERO_CLASSES = {
@@ -101,6 +103,20 @@ export const HERO_CLASSES = {
     ability: { id: "espresso", name: "Double Espresso", cooldown: 3,
       text: "A chef within 2 tiles heals 6, shakes off chill/blind and is HASTED: +4 SPD, +2 move, 2 turns." },
   },
+  pitmaster: {
+    name: "Pitmaster", weapon: "Smoker & Tongs",
+    hp: 30, atk: 10, def: 4, spd: 6, move: 4, minRange: 1, maxRange: 2,
+    hit: 90, crit: 8, robe: "#7a3b2e", trim: "#f7e3d9",
+    ability: { id: "smokering", name: "Smoke Ring", cooldown: 3,
+      text: "Smoke a cross of 5 tiles (60%), half-blind foes and leave flour-cloud cover." },
+  },
+  frycook: {
+    name: "Fry Cook", weapon: "Fry Basket & Oil",
+    hp: 26, atk: 11, def: 3, spd: 9, move: 5, minRange: 1, maxRange: 2,
+    hit: 91, crit: 12, robe: "#e8a13a", trim: "#fff3d9",
+    ability: { id: "hotoil", name: "Hot Oil Arc", cooldown: 3,
+      text: "Arc hot oil over a cross of 5 tiles (80%): foes SIMMER for 2 turns, barrels ignite." },
+  },
   baker: {
     name: "Baker", weapon: "Rolling Pin & Sourdough",
     hp: 32, atk: 10, def: 5, spd: 5, move: 4, minRange: 1, maxRange: 1,
@@ -133,7 +149,7 @@ export const ENEMY_TYPES = {
   },
   critic: {
     name: "The Midnight Critic", weapon: "One-Star Review",
-    hp: 70, atk: 15, def: 7, spd: 8, move: 4, minRange: 1, maxRange: 2,
+    hp: 84, atk: 16, def: 7, spd: 8, move: 4, minRange: 1, maxRange: 2,
     hit: 90, crit: 15, robe: "#2e2a4f", trim: "#f5b041", boss: true,
   },
   tomato: {
@@ -145,6 +161,16 @@ export const ENEMY_TYPES = {
     name: "Freezer Phantom", weapon: "Brain-Freeze Beam",
     hp: 26, atk: 11, def: 3, spd: 9, move: 5, minRange: 2, maxRange: 3,
     hit: 90, crit: 12, robe: "#4fa8c9", trim: "#e3f6fc",
+  },
+  moldgolem: {
+    name: "Mold Golem", weapon: "Spore Slam",
+    hp: 58, atk: 12, def: 7, spd: 3, move: 3, minRange: 1, maxRange: 1,
+    hit: 85, crit: 5, robe: "#5f7a4a", trim: "#e3eed3",
+  },
+  pepperimp: {
+    name: "Pepper Imp", weapon: "Pepper-Mill Sneeze",
+    hp: 22, atk: 10, def: 2, spd: 10, move: 5, minRange: 2, maxRange: 3,
+    hit: 90, crit: 14, robe: "#3d3d3d", trim: "#f2e3c9",
   },
   greasefire: {
     name: "The Grease Fire", weapon: "Flashover",
@@ -162,6 +188,8 @@ export const HERO_ROSTER = [
   { id: "yuki", cls: "sushichef", name: "Yuki" },
   { id: "pia", cls: "barista", name: "Pia" },
   { id: "bruno", cls: "baker", name: "Bruno" },
+  { id: "hank", cls: "pitmaster", name: "Hank" },
+  { id: "nina", cls: "frycook", name: "Nina" },
 ];
 
 // Depth numbers shown on screen and in the README derive from the

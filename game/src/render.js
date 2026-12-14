@@ -9,14 +9,15 @@ import {
   VIEW_W, VIEW_H, COLS, ROWS, TILE, BOARD_X, BOARD_Y, HUD_X, HUD_W,
   COLORS, classOf, tileHash, DEPTH, HERO_ROSTER,
 } from "./config.js";
-import { terrainAt, unitAt, currentUnit, livingHeroes, livingEnemies } from "./state.js";
+import { terrainAt, unitAt, currentUnit, livingHeroes, livingEnemies, isEnraged, effectiveSpeed } from "./state.js";
 import { strikeForecast, chargeBonus } from "./combat.js";
 import { CHAPTERS, ACTS } from "./maps.js";
 import { chooseAction } from "./ai.js";
 
 // The depth claim, derived from the tables so it cannot drift.
-const DEPTH_LINE = CHAPTERS.length + " services · " + DEPTH.chefs +
-  " chefs · " + DEPTH.foes + " foe kinds · " + DEPTH.terrains + " terrains";
+const DEPTH_LINE = CHAPTERS.length + " services·" + DEPTH.chefs +
+  " chefs·" + DEPTH.foes + " foes·" + DEPTH.terrains + " terrains·" +
+  DEPTH.abilities + " abilities";
 
 const SERIF = "Georgia, 'Times New Roman', serif";
 const SANS = "'Segoe UI', system-ui, sans-serif";
@@ -172,6 +173,21 @@ function drawClassGlyph(ctx, clsId, cx, cy, s, color) {
     ctx.bezierCurveTo(2.5, 8.5, -2.5, 8.5, -4.5, 6);
     ctx.bezierCurveTo(-7, 2, -4, -3, 0, -8.5);
     ctx.closePath(); ctx.fill();
+  } else if (clsId === "pitmaster") {
+    roundedPath(ctx, -6, -1, 12, 8, 2); ctx.fill();
+    ctx.fillRect(-2, -9, 4.4, 8);
+    ctx.beginPath(); ctx.arc(0, -10.5, 2.6, 0, Math.PI * 2); ctx.fill();
+  } else if (clsId === "frycook") {
+    ctx.beginPath(); ctx.moveTo(-6, -4); ctx.lineTo(6, -4); ctx.lineTo(4, 6); ctx.lineTo(-4, 6); ctx.closePath(); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(4, -4); ctx.lineTo(8, -8); ctx.stroke();
+  } else if (clsId === "moldgolem") {
+    ctx.beginPath(); ctx.arc(-3, 2, 5.4, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(3.6, -2.4, 4.6, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(1, 5, 3.4, 0, Math.PI * 2); ctx.fill();
+  } else if (clsId === "pepperimp") {
+    ctx.beginPath(); ctx.ellipse(0, 3, 4.6, 5.6, 0, 0, Math.PI * 2); ctx.fill();
+    roundedPath(ctx, -3.4, -7.5, 6.8, 5, 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(0, -9.4, 1.9, 0, Math.PI * 2); ctx.fill();
   } else if (clsId === "critic") {
     ctx.beginPath();
     for (let i = 0; i < 10; i++) {
@@ -270,7 +286,8 @@ function drawTopBar(ctx, state, ui) {
     drawClassGlyph(ctx, unit.cls, x + 14, y + 15, 0.85, "#ffffff");
     const shortKind = { gremlin: "Grem", chili: "Chili", stockpot: "Pot",
       sprite: "Sprite", critic: "Critic", tomato: "Tomato",
-      phantom: "Phantom", greasefire: "Grease" }[unit.cls];
+      phantom: "Phantom", greasefire: "Grease", moldgolem: "Mold",
+      pepperimp: "Pepper" }[unit.cls];
     const suffix = / [A-Z]$/.test(unit.name) ? " " + unit.name.slice(-1) : "";
     const label = unit.side === "hero" ? unit.name : shortKind + suffix;
     ctx.font = "700 12px " + SANS;
@@ -530,6 +547,49 @@ function drawTile(ctx, state, x, y, ui) {
     }
     text(ctx, "🔥", cx, cy + 4, 19, "#ffd66e", "center", true);
     text(ctx, "OIL", cx, cy + 21, 10.5, "#ffe8d6", "center", true);
+  } else if (ch === ">") {
+    // Conveyor belt: dark rubber, steel rollers, east chevrons. It
+    // carries whoever ends a turn here one tile east.
+    ctx.fillStyle = "#3d4a52";
+    roundedPath(ctx, px + 2, py + 13, TILE - 4, TILE - 26, 7); ctx.fill();
+    ctx.strokeStyle = "#232c31"; ctx.lineWidth = 2; ctx.stroke();
+    ctx.fillStyle = "#93a7b4";
+    for (let i = 0; i < 4; i++) {
+      ctx.beginPath();
+      ctx.arc(px + 11 + i * 16, py + 17, 3, 0, Math.PI * 2);
+      ctx.arc(px + 11 + i * 16, py + TILE - 17, 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.strokeStyle = "#ffd66e"; ctx.lineWidth = 4.4; ctx.lineCap = "round"; ctx.lineJoin = "round";
+    for (const ox of [-17, 0, 17]) {
+      ctx.beginPath();
+      ctx.moveTo(cx + ox - 6, cy - 9); ctx.lineTo(cx + ox + 5, cy); ctx.lineTo(cx + ox - 6, cy + 9);
+      ctx.stroke();
+    }
+    text(ctx, "BELT →", cx, py + TILE - 4, 10, "#3d4a52", "center", true);
+  } else if (ch === "t") {
+    // Golden Ticket: a shining stub with a star. End a turn here to collect.
+    const g = ctx.createRadialGradient(cx, cy, 3, cx, cy, 38);
+    g.addColorStop(0, "rgba(255,214,110,0.85)");
+    g.addColorStop(1, "rgba(255,180,60,0.06)");
+    ctx.fillStyle = g;
+    ctx.fillRect(px, py, TILE, TILE);
+    ctx.save();
+    ctx.translate(cx, cy - 3);
+    ctx.rotate(-0.14);
+    const tg = ctx.createLinearGradient(-24, 0, 24, 0);
+    tg.addColorStop(0, "#e8a13a"); tg.addColorStop(0.5, "#ffd66e"); tg.addColorStop(1, "#d98a1f");
+    ctx.fillStyle = tg;
+    roundedPath(ctx, -25, -14, 50, 28, 6); ctx.fill();
+    ctx.strokeStyle = "#a85b00"; ctx.lineWidth = 2; ctx.stroke();
+    ctx.strokeStyle = "rgba(168,91,0,0.75)"; ctx.lineWidth = 1.8;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath(); ctx.moveTo(11, -14); ctx.lineTo(11, 14); ctx.stroke();
+    ctx.setLineDash([]);
+    drawClassGlyph(ctx, "critic", -7, 0, 1.05, "#a85b00");
+    text(ctx, "★", 18, 5.5, 14, "#a85b00", "center", true);
+    ctx.restore();
+    text(ctx, "TICKET", cx, py + TILE - 5, 10.5, "#a85b00", "center", true);
   }
 }
 
@@ -736,6 +796,29 @@ function drawChefHat(ctx, clsId, cx, cy, robe) {
     roundedPath(ctx, cx - 5, cy - 13, 21, 4.5, 2); ctx.fill();
     ctx.fillStyle = "#f5b041";
     ctx.beginPath(); ctx.ellipse(cx - 7, cy - 13, 3, 4.2, 0.4, 0, Math.PI * 2); ctx.fill();
+  } else if (clsId === "pitmaster") {
+    // Smoker chimney hat with a curl of smoke.
+    ctx.fillStyle = robe;
+    roundedPath(ctx, cx - 9, cy - 27, 18, 16, 4); ctx.fill();
+    ctx.fillRect(cx - 13, cy - 13, 26, 4.6);
+    ctx.fillStyle = "#3d2b23";
+    ctx.fillRect(cx - 4, cy - 35, 8, 9);
+    ctx.strokeStyle = "rgba(122,92,72,0.85)"; ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 37);
+    ctx.bezierCurveTo(cx - 6, cy - 43, cx + 6, cy - 46, cx, cy - 52);
+    ctx.stroke();
+  } else if (clsId === "frycook") {
+    // Paper fry cap with a golden stripe.
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath();
+    ctx.moveTo(cx - 12, cy - 7); ctx.lineTo(cx - 8, cy - 22);
+    ctx.lineTo(cx + 8, cy - 22); ctx.lineTo(cx + 12, cy - 7);
+    ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = "rgba(51,36,26,0.3)"; ctx.lineWidth = 1.3; ctx.stroke();
+    ctx.fillStyle = robe;
+    ctx.fillRect(cx - 12, cy - 10.5, 24, 4);
+    ctx.fillRect(cx - 2, cy - 22, 4, 11.5);
   } else if (clsId === "baker") {
     // Puffy baker cap, wider and lower than the toque.
     ctx.fillStyle = "#ffffff";
@@ -855,6 +938,50 @@ function drawChefWeapon(ctx, clsId, cx, cy, robe) {
     ctx.moveTo(cx - 24, cy - 3); ctx.quadraticCurveTo(cx - 27, cy - 9, cx - 24, cy - 14);
     ctx.moveTo(cx - 18, cy - 3); ctx.quadraticCurveTo(cx - 21, cy - 9, cx - 18, cy - 14);
     ctx.stroke();
+  } else if (clsId === "pitmaster") {
+    // Barrel smoker left with smoke, long tongs right.
+    ctx.fillStyle = "#5a4038";
+    roundedPath(ctx, cx - 32, cy - 6, 22, 24, 6); ctx.fill();
+    ctx.strokeStyle = "#3d2b23"; ctx.lineWidth = 2; ctx.stroke();
+    ctx.fillStyle = "#2e201b";
+    ctx.fillRect(cx - 25, cy - 15, 7, 10);
+    ctx.strokeStyle = "rgba(160,140,125,0.9)"; ctx.lineWidth = 2.8;
+    ctx.beginPath();
+    ctx.moveTo(cx - 21, cy - 17);
+    ctx.bezierCurveTo(cx - 27, cy - 24, cx - 15, cy - 27, cx - 20, cy - 34);
+    ctx.stroke();
+    ctx.fillStyle = "#ff8a3d";
+    ctx.beginPath(); ctx.arc(cx - 21, cy + 10, 4.6, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = "#8a8f96"; ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.moveTo(cx + 13, cy + 12); ctx.lineTo(cx + 29, cy - 14);
+    ctx.moveTo(cx + 17, cy + 13); ctx.lineTo(cx + 32, cy - 8);
+    ctx.stroke();
+    ctx.fillStyle = "#c0392b";
+    ctx.beginPath(); ctx.ellipse(cx + 30, cy - 13, 6, 8, 0.5, 0, Math.PI * 2); ctx.fill();
+  } else if (clsId === "frycook") {
+    // Fry basket dripping oil right, golden fries left.
+    ctx.strokeStyle = "#6d4c2f"; ctx.lineWidth = 4.4;
+    ctx.beginPath(); ctx.moveTo(cx + 12, cy + 10); ctx.lineTo(cx + 22, cy - 2); ctx.stroke();
+    ctx.fillStyle = "rgba(185,198,207,0.9)";
+    ctx.beginPath();
+    ctx.moveTo(cx + 14, cy - 16); ctx.lineTo(cx + 34, cy - 16);
+    ctx.lineTo(cx + 30, cy + 2); ctx.lineTo(cx + 18, cy + 2);
+    ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = "#7d939f"; ctx.lineWidth = 1.6; ctx.stroke();
+    ctx.strokeStyle = "rgba(125,147,159,0.8)"; ctx.lineWidth = 1.2;
+    for (let i = 0; i < 4; i++) {
+      ctx.beginPath();
+      ctx.moveTo(cx + 17 + i * 4.6, cy - 15); ctx.lineTo(cx + 19 + i * 3.4, cy + 1);
+      ctx.stroke();
+    }
+    ctx.fillStyle = "#ffd66e";
+    for (const [ox, oy] of [[-26, 2], [-20, -3], [-14, 3]]) {
+      roundedPath(ctx, cx + ox, cy + oy - 12, 5, 17, 2); ctx.fill();
+      ctx.strokeStyle = "#d98a1f"; ctx.lineWidth = 1.1; ctx.stroke();
+    }
+    ctx.fillStyle = "#d93a2b";
+    roundedPath(ctx, cx - 30, cy + 4, 22, 13, 3); ctx.fill();
   } else if (clsId === "baker") {
     // Rolling pin held like a club + sourdough loaf shield.
     ctx.save();
@@ -1056,6 +1183,58 @@ function drawFoeBody(ctx, unit, cx, cy, cls, flash) {
     ctx.beginPath(); ctx.ellipse(cx, cy - 32, 15, 5.5, -0.18, 0, Math.PI * 2); ctx.fill();
     ctx.strokeStyle = "#171512"; ctx.lineWidth = 4.4; ctx.lineCap = "round";
     ctx.beginPath(); ctx.moveTo(cx + 13, cy - 34); ctx.lineTo(cx + 27, cy - 40); ctx.stroke();
+  } else if (unit.cls === "moldgolem") {
+    // Lumpy mold golem: green blobs, mushroom cap, spore puffs. Regrows.
+    ctx.fillStyle = flash ? "#ffffff" : "#6d8a52";
+    ctx.beginPath(); ctx.ellipse(cx, cy + 10, 21, 19, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = "#47603a"; ctx.lineWidth = 2.2; ctx.stroke();
+    ctx.fillStyle = flash ? "#ffffff" : "#86a868";
+    ctx.beginPath(); ctx.arc(cx - 13, cy - 4, 11, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(cx + 13, cy - 2, 12, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "rgba(190,220,150,0.8)";
+    for (const [ox, oy, r] of [[-10, 14, 5], [9, 18, 6], [2, 6, 4], [-16, 4, 4]]) {
+      ctx.beginPath(); ctx.arc(cx + ox, cy + oy, r, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.fillStyle = "#e8dcc4";
+    ctx.beginPath(); ctx.ellipse(cx, cy - 19, 17, 8, 0, Math.PI, 0); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = "#b9a888"; ctx.lineWidth = 1.8; ctx.stroke();
+    ctx.fillStyle = "#a8743f";
+    for (const ox of [-8, 1, 9]) {
+      ctx.beginPath(); ctx.arc(cx + ox, cy - 22, 2.6, 0, Math.PI * 2); ctx.fill();
+    }
+    drawFace(ctx, cx, cy - 6, "#9cbd7c", true);
+    ctx.fillStyle = "rgba(190,220,150,0.75)";
+    for (const [ox, oy] of [[-24, -14], [24, -18], [20, 8]]) {
+      ctx.beginPath(); ctx.arc(cx + ox, cy + oy, 3.6, 0, Math.PI * 2); ctx.fill();
+    }
+  } else if (unit.cls === "pepperimp") {
+    // Pepper-mill imp: dark mill body, crank, peppercorn eyes. Blinds.
+    const g = ctx.createLinearGradient(cx - 15, cy, cx + 15, cy);
+    g.addColorStop(0, flash ? "#ffffff" : "#4a3428");
+    g.addColorStop(0.5, flash ? "#ffffff" : "#7a5540");
+    g.addColorStop(1, flash ? "#ffffff" : "#3d2b23");
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.moveTo(cx - 13, cy + 28); ctx.lineTo(cx - 10, cy - 12);
+    ctx.lineTo(cx + 10, cy - 12); ctx.lineTo(cx + 13, cy + 28);
+    ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = "#2a1d16"; ctx.lineWidth = 2; ctx.stroke();
+    ctx.fillStyle = "#b9c6cf";
+    ctx.beginPath(); ctx.ellipse(cx, cy - 14, 12, 5.5, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = "#7d939f"; ctx.lineWidth = 1.6; ctx.stroke();
+    ctx.strokeStyle = "#6d4c2f"; ctx.lineWidth = 3.6;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 17); ctx.lineTo(cx + 15, cy - 24); ctx.lineTo(cx + 15, cy - 16);
+    ctx.stroke();
+    ctx.fillStyle = "#d93a2b";
+    ctx.beginPath(); ctx.arc(cx + 15, cy - 13, 4, 0, Math.PI * 2); ctx.fill();
+    drawFace(ctx, cx, cy + 2, "#8a6a52", true);
+    ctx.fillStyle = "#2a1d16";
+    for (const [ox, oy] of [[-8, 16], [0, 21], [8, 15], [-4, 25], [6, 24]]) {
+      ctx.beginPath(); ctx.arc(cx + ox, cy + oy, 2.4, 0, Math.PI * 2); ctx.fill();
+    }
+    text(ctx, "✦", cx - 21, cy - 8, 15, "#8a8f96", "center", true);
+    text(ctx, "✦", cx + 22, cy + 4, 12, "#8a8f96", "center", true);
   } else if (unit.cls === "critic") {
     // Tall suit, top hat, monocle, notebook with one star.
     ctx.fillStyle = flash ? "#ffffff" : "#2e2a4f";
@@ -1203,6 +1382,7 @@ function drawUnit(ctx, state, unit, ui) {
   if (unit.blindedTurns > 0) badge("#43a047", "👁");
   if (unit.hastedTurns > 0) badge("#b86e0a", "⚡");
   if (unit.shield > 0) badge("#a8743f", "🛡");
+  if (isEnraged(unit)) badge("#c62828", "!");
 
   // Intent chip for foes.
   if (unit.side === "enemy" && !state.over) {
@@ -1425,11 +1605,13 @@ function drawHud(ctx, state, ui) {
   // Objective with service progress and the game's true depth, once.
   panel(ctx, x, 88, w, 58);
   text(ctx, "🎯 OBJECTIVE", x + 14, 108, 13, COLORS.tomatoDeep, "left", true);
-  const progress = ACTS[Math.floor(state.chapterIndex / 3)].split(" — ")[0] +
+  const progress = ACTS[Math.floor(state.chapterIndex / 4)].split(" — ")[0] +
     " · Service " + (state.chapterIndex + 1) + "/" + CHAPTERS.length +
-    " · Foes " + livingEnemies(state).length;
+    (state.chapter.win.kind === "collect"
+      ? " · 🎟 " + state.ticketsCollected + "/" + state.chapter.win.need
+      : " · Foes " + livingEnemies(state).length);
   text(ctx, progress, x + w - 14, 108, 12, COLORS.dim, "right", true);
-  wrap(ctx, state.chapter.objective, x + 14, 126, w - 118, 13, COLORS.ink, 15, 2);
+  wrap(ctx, state.chapter.objective, x + 14, 125, w - 112, 12.5, COLORS.ink, 15, 2);
   // Heat meter: five KOs set the kitchen ON FIRE (+2 chef damage).
   const onFire = state.fireRound === state.round;
   text(ctx, onFire ? "🔥 ON FIRE +2" : "HEAT", x + w - 14, 126, 12,
@@ -1468,7 +1650,8 @@ function drawHud(ctx, state, ui) {
       x + w - 14, 220, 14.5, COLORS.ink, "right", true);
     const range = unit.minRange === unit.maxRange ? String(unit.minRange)
       : unit.minRange + "-" + unit.maxRange;
-    text(ctx, "ATK " + unit.atk + "   DEF " + unit.def + "   SPD " + unit.spd +
+    text(ctx, "ATK " + (unit.atk + (isEnraged(unit) ? 3 : 0)) +
+      "   DEF " + unit.def + "   SPD " + effectiveSpeed(unit) +
       "   MOVE " + unit.move + "   RNG " + range + "   CRIT " + unit.crit + "%",
       x + 14, 240, 14.5, COLORS.ink, "left", true);
     const terr = terrainAt(state, unit.x, unit.y);
@@ -1481,7 +1664,8 @@ function drawHud(ctx, state, ui) {
       (unit.burnTurns > 0 ? " · 🔥" + unit.burnTurns : "") +
       (unit.blindedTurns > 0 ? " · 👁BLIND" + unit.blindedTurns : "") +
       (unit.hastedTurns > 0 ? " · ⚡HASTE" + unit.hastedTurns : "") +
-      (unit.shield > 0 ? " · 🛡" + unit.shield : "");
+      (unit.shield > 0 ? " · 🛡" + unit.shield : "") +
+      (isEnraged(unit) ? " · ENRAGED!" : "");
     if (unit.side === "hero" && cls.ability) {
       const ready = unit.cooldown === 0;
       text(ctx, "★ " + cls.ability.name + (ready ? " READY" : " in " + unit.cooldown),
@@ -1490,7 +1674,7 @@ function drawHud(ctx, state, ui) {
       text(ctx, "on " + terr.name + terrBonus + status,
         x + w - 14, 262, 12, COLORS.dim, "right");
     } else {
-      text(ctx, "Standing on " + terr.name + terrBonus + status,
+      text(ctx, "On " + terr.name + terrBonus + status,
         x + 14, 262, 13, unit.seasoned ? "#e67e22" : COLORS.dim,
         "left", unit.seasoned);
     }
@@ -1507,8 +1691,10 @@ function drawHud(ctx, state, ui) {
     text(ctx, info.unit.name + " — " + info.ability.name, x + 44, 331, 18,
       COLORS.ink, "left", true);
     wrap(ctx, info.ability.text, x + 14, 351, w - 28, 13.5, COLORS.dim, 16, 2);
-    const dmgMult = info.ability.id === "sugarstorm" || info.ability.id === "wasabi" ? 0.6
-      : info.ability.id === "panslam" ? 0.7 : 1;
+    const dmgMult = info.ability.id === "sugarstorm" || info.ability.id === "wasabi" ||
+        info.ability.id === "smokering" ? 0.6
+      : info.ability.id === "panslam" ? 0.7
+      : info.ability.id === "hotoil" ? 0.8 : 1;
     const allyTarget = ["service", "espresso", "shield"].includes(info.ability.id)
       ? info.caughtAlly : null;
     if (allyTarget) {
@@ -1531,6 +1717,8 @@ function drawHud(ctx, state, ui) {
         const extra = info.ability.id === "saucesplash" ? "  +SEASONED"
           : info.ability.id === "sugarstorm" ? "  +❄CHILLED"
           : info.ability.id === "wasabi" ? "  +👁BLINDED"
+          : info.ability.id === "smokering" ? "  +SMOKE cover"
+          : info.ability.id === "hotoil" ? "  +SIMMER 2"
           : info.ability.id === "panslam" ? "  +SHOVE" : "";
         text(ctx, "• " + foe.name + "  HP " + foe.hp + "/" + foe.maxHp +
           "  →  −" + fc.damage + " DMG" + (lethal ? "  86'D!" : "") + extra,
@@ -1618,8 +1806,10 @@ function drawHud(ctx, state, ui) {
       if (terr.name === "Sauce Spill") lines.push("Slippery: +15 evade, slow to cross.");
       if (terr.frost) lines.push("Chills whoever starts a turn here. Keep moving!");
       if (terr.obscures) lines.push("Hidden in flour: +25 evade, but -10 hit shooting out.");
+      if (terr.conveyor) lines.push("Conveyor: whoever ends a turn here is carried 1 tile east.");
+      if (terr.ticket) lines.push("Golden Ticket: end a chef's turn here to collect it.");
     }
-    lines.forEach((line, i) => text(ctx, line, x + 14, 332 + i * 20, 14, COLORS.ink));
+    lines.forEach((line, i) => wrap(ctx, line, x + 14, 332 + i * 20, w - 28, 13.5, COLORS.ink, 16, 2));
     const occupant = unitAt(state, hx, hy);
     if (occupant) {
       text(ctx, occupant.name + " stands here — HP " + occupant.hp + "/" + occupant.maxHp,
@@ -1636,8 +1826,9 @@ function drawHud(ctx, state, ui) {
     text(ctx, "Hover the board for terrain and forecasts.", x + 14, 330, 14, COLORS.dim);
     text(ctx, DEPTH_LINE, x + 14, 356, 13.5, COLORS.tealDeep, "left", true);
     wrap(ctx, "Combos: Theo SEASONS (+4), Lina CHILLS, Yuki BLINDS, " +
-      "Pia HASTES, Bruno SHIELDS, Mara SHOVES foes onto burners and barrels. " +
-      "Five KOs set the kitchen ON FIRE.",
+      "Pia HASTES, Bruno SHIELDS, Hank SMOKES cover, Nina scalds with hot oil, " +
+      "Mara SHOVES foes onto burners. Flank foes (+3), ride conveyors, " +
+      "collect Golden Tickets. Five KOs set the kitchen ON FIRE.",
       x + 14, 380, w - 28, 13, COLORS.dim, 17, 3);
   }
 
@@ -1674,7 +1865,7 @@ function drawHud(ctx, state, ui) {
   // Service log, latest first.
   panel(ctx, x, 590, w, 110);
   text(ctx, "📜 SERVICE LOG", x + 14, 610, 12, COLORS.tomatoDeep, "left", true);
-  text(ctx, DEPTH_LINE, x + w - 14, 610, 11, COLORS.dim, "right", true);
+  text(ctx, DEPTH_LINE, x + w - 14, 610, 10.5, COLORS.dim, "right", true);
   state.log.slice(0, 5).forEach((entry, i) => {
     const color = entry.kind === "good" ? "#2e7d32"
       : entry.kind === "bad" ? "#b03a2a" : COLORS.dim;

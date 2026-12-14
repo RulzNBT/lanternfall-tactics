@@ -1,13 +1,14 @@
 // Combat maths and resolution: forecasts the player can trust, strikes
-// with honest miss reasons, counterattacks, the eight chef abilities and
+// with honest miss reasons, counterattacks, the ten chef abilities and
 // the combo statuses they set up — SEASONED (+4 on the next hit),
 // CHILLED (slower, so fast chefs strike twice), BLINDED (-35 hit),
-// HASTED (+4 SPD, +2 move), sourdough shields and the heat meter.
+// HASTED (+4 SPD, +2 move), sourdough shields, the heat meter, flanked
+// and supported adjacency, and boss enrage below half HP.
 
 import { classOf, manhattan, inBoard } from "./config.js";
 import {
   terrainAt, unitAt, roll, pushLog, checkEnd, canHitFrom,
-  effectiveSpeed, applyDamage, explodeBarrel,
+  effectiveSpeed, applyDamage, explodeBarrel, isEnraged,
 } from "./state.js";
 
 export { effectiveSpeed };
@@ -28,19 +29,38 @@ export function strikeForecast(state, attacker, defender, fromX, fromY, opts) {
   const atkTerrain = terrainAt(state, fromX, fromY);
   const notes = [];
 
-  let rawDamage = attacker.atk + flatBonus - defender.def - defTerrain.def;
+  // Adjacency decisions, priced before committing: a defender with one
+  // of the attacker's allies beside it is FLANKED (+3 DMG, +10 hit); a
+  // defender with its own ally beside it is SUPPORTED (+1 DEF). Basic
+  // strikes and counters only — area abilities do not flank.
+  const adjacent = (x, y, side, excludeUid) => state.units.some((u) =>
+    u.alive && u.side === side && u.uid !== excludeUid &&
+    Math.abs(u.x - x) + Math.abs(u.y - y) === 1);
+  const flanked = !options.ability &&
+    adjacent(defender.x, defender.y, attacker.side, attacker.uid);
+  const supported = !options.ability &&
+    adjacent(defender.x, defender.y, defender.side, defender.uid);
+  const enraged = isEnraged(attacker);
+  const enrageBonus = enraged ? 3 : 0;
+  if (flanked) notes.push("FLANKED +3 DMG, +10 hit");
+  if (supported) notes.push("SUPPORTED +1 DEF");
+  if (enraged) notes.push("ENRAGED +3 ATK");
+
+  let rawDamage = attacker.atk + flatBonus + enrageBonus +
+    (flanked ? 3 : 0) - defender.def - defTerrain.def - (supported ? 1 : 0);
   if (options.ignoreHalfDef) {
-    rawDamage = attacker.atk + flatBonus -
-      Math.floor((defender.def + defTerrain.def) / 2);
+    rawDamage = attacker.atk + flatBonus + enrageBonus +
+      (flanked ? 3 : 0) -
+      Math.floor((defender.def + defTerrain.def + (supported ? 1 : 0)) / 2);
   }
   let damage = Math.max(1, Math.round(rawDamage * dmgMult));
   if (defender.seasoned) {
     damage += 4;
-    notes.push("SEASONED: +4 combo damage");
+    notes.push("SEASONED +4 combo");
   }
   if (attacker.side === "hero" && state.fireRound === state.round) {
     damage += 2;
-    notes.push("ON FIRE: +2 damage");
+    notes.push("ON FIRE +2 DMG");
   }
   if (defTerrain.def > 0) notes.push(defTerrain.name + " +" + defTerrain.def + " DEF");
   if (flatBonus > 0) notes.push("Charge +" + flatBonus + " DMG");
@@ -48,7 +68,8 @@ export function strikeForecast(state, attacker, defender, fromX, fromY, opts) {
     notes.push("Sourdough shield absorbs " + defender.shield);
   }
 
-  let hit = attacker.hit - defTerrain.evade;
+  let hit = attacker.hit - defTerrain.evade + (flanked ? 10 : 0);
+  if (defTerrain.conveyor) notes.push("On conveyor: shifts east");
   if (defTerrain.evade > 0) notes.push(defTerrain.name + " +" + defTerrain.evade + " evade");
   if (atkTerrain.highGround && attacker.maxRange > 1) {
     hit += 10;
@@ -84,6 +105,7 @@ export function strikeForecast(state, attacker, defender, fromX, fromY, opts) {
     lethal: damage * strikes >= defender.hp + (defender.shield || 0),
     notes,
     defTerrainName: defTerrain.name,
+    flanked, supported, enraged,
   };
 }
 
@@ -144,6 +166,11 @@ function resolveStrikes(state, attacker, defender, fc, events, verb) {
       events.push({ unit: defender, amount: 0, label: "CHILLED" });
       pushLog(state, defender.name + " is CHILLED by the brain-freeze beam.", "bad");
     }
+    if (attacker.cls === "pepperimp" && defender.alive) {
+      defender.blindedTurns = Math.max(defender.blindedTurns, 1);
+      events.push({ unit: defender, amount: 0, label: "PEPPERED!" });
+      pushLog(state, defender.name + " sneezes — pepper-blind (-35 hit)!", "bad");
+    }
     if (attacker.cls === "greasefire" && defender.alive) {
       defender.burnTurns = Math.max(defender.burnTurns, 1);
       events.push({ unit: defender, amount: 0, label: "SIMMERING" });
@@ -202,7 +229,7 @@ export function abilityArea(state, unit, tx, ty) {
         if (inBoard(tx + dx, ty + dy)) tiles.push({ x: tx + dx, y: ty + dy });
       }
     }
-  } else if (id === "saucesplash" || id === "wasabi") {
+  } else if (id === "saucesplash" || id === "wasabi" || id === "smokering" || id === "hotoil") {
     for (const [dx, dy] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) {
       if (inBoard(tx + dx, ty + dy)) tiles.push({ x: tx + dx, y: ty + dy });
     }
@@ -224,7 +251,7 @@ export function abilityTargetLegal(state, unit, tx, ty) {
       (tx === unit.x || ty === unit.y);
   }
   if (id === "sugarstorm") return dist >= 2 && dist <= 3;
-  if (id === "saucesplash" || id === "wasabi") return dist >= 1 && dist <= 2;
+  if (id === "saucesplash" || id === "wasabi" || id === "smokering" || id === "hotoil") return dist >= 1 && dist <= 2;
   if (id === "service") {
     const target = unitAt(state, tx, ty);
     return !!target && target.side === unit.side && dist <= 2 &&
@@ -298,26 +325,40 @@ export function resolveAbility(state, unit, tx, ty) {
       resolveStrikes(state, unit, foe, fc, events, "skewers");
     });
   } else if (ability.id === "sugarstorm" || ability.id === "saucesplash" ||
-      ability.id === "wasabi") {
+      ability.id === "wasabi" || ability.id === "smokering" ||
+      ability.id === "hotoil") {
     const isSauce = ability.id === "saucesplash";
     const isWasabi = ability.id === "wasabi";
+    const isSmoke = ability.id === "smokering";
+    const isOil = ability.id === "hotoil";
     pushLog(state, unit.name + (isSauce ? " splashes sauce everywhere!"
-      : isWasabi ? " bursts a wasabi bomb!" : " calls a Sugar Storm!"), "good");
+      : isWasabi ? " bursts a wasabi bomb!"
+      : isSmoke ? " rolls a smoke ring off the smoker!"
+      : isOil ? " arcs hot oil over the line!" : " calls a Sugar Storm!"), "good");
     const area = abilityArea(state, unit, tx, ty);
     for (const foe of foesIn(area)) {
       const fc = strikeForecast(state, unit, foe, unit.x, unit.y, {
-        dmgMult: isSauce ? 1 : 0.6, single: true, ability: true,
+        dmgMult: isSauce ? 1 : isOil ? 0.8 : 0.6, single: true, ability: true,
         ignoreHalfDef: isSauce,
       });
       const before = foe.hp + foe.shield;
       resolveStrikes(state, unit, foe, fc, events,
-        isSauce ? "sauces" : isWasabi ? "blinds" : "frosts");
+        isSauce ? "sauces" : isWasabi ? "blinds"
+        : isSmoke ? "smokes" : isOil ? "scalds" : "frosts");
       if (foe.alive && foe.hp + foe.shield < before) {
         if (isSauce) {
           foe.seasoned = true;
           foe.burnTurns = 2;
           events.push({ unit: foe, amount: 0, label: "SEASONED" });
           pushLog(state, foe.name + " is SEASONED and simmering (2 turns).", "good");
+        } else if (isOil) {
+          foe.burnTurns = Math.max(foe.burnTurns, 2);
+          events.push({ unit: foe, amount: 0, label: "SIMMERING" });
+          pushLog(state, foe.name + " is SIMMERING in hot oil (2 turns).", "good");
+        } else if (isSmoke) {
+          foe.blindedTurns = Math.max(foe.blindedTurns, 1);
+          events.push({ unit: foe, amount: 0, label: "SMOKED" });
+          pushLog(state, foe.name + " coughs in the smoke (-35 hit).", "good");
         } else if (isWasabi) {
           foe.blindedTurns = 2;
           events.push({ unit: foe, amount: 0, label: "BLINDED" });
@@ -335,6 +376,13 @@ export function resolveAbility(state, unit, tx, ty) {
         if (ch === "." || ch === "C" || ch === "^") state.terrain[tile.y][tile.x] = "s";
       }
       pushLog(state, "Sauce spill spreads: slippery ground (+15 evade, slow).", "info");
+    }
+    if (isSmoke) {
+      for (const tile of area) {
+        const ch = state.terrain[tile.y][tile.x];
+        if (ch === "." || ch === "s") state.terrain[tile.y][tile.x] = "p";
+      }
+      pushLog(state, "Smoke settles: flour-cloud cover (+25 evade) for whoever stands in it.", "info");
     }
     // Any oil barrel caught in the blast goes up with it.
     for (const tile of area) explodeBarrel(state, tile.x, tile.y, events);

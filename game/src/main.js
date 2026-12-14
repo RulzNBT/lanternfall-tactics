@@ -8,7 +8,7 @@ import {
 import {
   createGame, currentUnit, unitById, unitAt, reachableTiles, pathTo,
   attackTiles, canHitFrom, startOfTurn, checkEnd, pushLog, buildQueue,
-  terrainAt, spawnReinforcements,
+  terrainAt, spawnReinforcements, endOfTurnTiles,
 } from "./state.js";
 import { CHAPTERS } from "./maps.js";
 import {
@@ -83,10 +83,10 @@ function addFloaters(events) {
 // piping and sauce arc, cleavers slash, abilities splash or serve.
 function spawnStrikeEffect(attacker, defender) {
   const dist = manhattan(attacker.x, attacker.y, defender.x, defender.y);
-  const ranged = dist > 1 || ["patissier", "chili", "phantom"].includes(attacker.cls);
+  const ranged = dist > 1 || ["patissier", "chili", "phantom", "pepperimp"].includes(attacker.cls);
   if (ranged) {
     ui.effects.push({
-      kind: ["saucier", "chili", "expediter", "greasefire"].includes(attacker.cls)
+      kind: ["saucier", "chili", "expediter", "greasefire", "frycook", "pitmaster"].includes(attacker.cls)
         ? "saucearc" : attacker.cls === "phantom" ? "frostbeam" : "frosting",
       fromX: attacker.x, fromY: attacker.y, x: defender.x, y: defender.y, t: 0,
     });
@@ -117,6 +117,10 @@ function spawnAbilityEffect(unit, tx, ty) {
     ui.effects.push({ kind: "wasabi", fromX: unit.x, fromY: unit.y, x: tx, y: ty, tiles, t: 0 });
   } else if (id === "shield") {
     ui.effects.push({ kind: "shield", x: tx, y: ty, t: 0 });
+  } else if (id === "smokering") {
+    ui.effects.push({ kind: "sugarstorm", x: tx, y: ty, tiles, t: 0 });
+  } else if (id === "hotoil") {
+    ui.effects.push({ kind: "saucesplash", fromX: unit.x, fromY: unit.y, x: tx, y: ty, tiles, t: 0 });
   }
 }
 
@@ -257,7 +261,7 @@ function showOverlay() {
     sfx.victory();
     ui.overlay = {
       kind: "victory", title: "Campaign Complete!",
-      message: state.chapter.winText + " Nine services, three acts, one legendary kitchen.",
+      message: state.chapter.winText + " " + CHAPTERS.length + " services, three acts, one legendary kitchen.",
       buttonLabel: "Play Again",
     };
   } else {
@@ -272,6 +276,7 @@ function showOverlay() {
 
 function endTurn() {
   const unit = currentUnit(state);
+  if (unit && unit.alive) addFloaters(endOfTurnTiles(state, unit));
   if (unit && unit.side === "hero") {
     const win = state.chapter.win;
     if (win.kind === "seize" && unit.x === win.x && unit.y === win.y) {
