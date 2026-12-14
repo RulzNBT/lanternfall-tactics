@@ -1,6 +1,6 @@
-// Lanternfall Tactics — entry point. Input (mouse + keyboard), the turn
-// flow, movement/strike animation, enemy turns, chapter progression and
-// the deterministic screenshot poses.
+// ORDER UP! — Kitchen Brigade Tactics entry point. Input (mouse +
+// keyboard), the turn flow, movement/strike animation, enemy turns,
+// service progression and the deterministic screenshot poses.
 
 import {
   TILE, BOARD_X, BOARD_Y, COLS, ROWS, classOf, tileKey, manhattan, inBoard,
@@ -64,36 +64,36 @@ function addFloaters(events) {
   for (const event of events) {
     const color = event.crit ? "#ffd66e"
       : event.label === "MISS" ? "#cfd8dc"
-      : event.label === "FALLEN" ? "#ff8a7a"
-      : event.amount > 0 ? "#7fd08a" : "#ffffff";
+      : event.label === "86'D!" ? "#d93a2b"
+      : event.amount > 0 ? "#2e7d32" : "#33241a";
     ui.floaters.push({
       x: event.unit.x, y: event.unit.y, label: event.label,
       color, crit: !!event.crit, t: 0,
     });
     if (event.crit) sfx.crit();
     else if (event.label === "MISS") sfx.miss();
-    else if (event.label === "FALLEN") sfx.fall();
+    else if (event.label === "86'D!") sfx.fall();
     else if (event.amount > 0) sfx.heal();
     else if (event.amount < 0) sfx.hit();
   }
 }
 
 // Combat effects: every strike and ability leaves a visible trace —
-// arrows and ember bolts arc, blades slash, abilities blast or mend.
+// piping and sauce arc, cleavers slash, abilities splash or serve.
 function spawnStrikeEffect(attacker, defender) {
   const dist = manhattan(attacker.x, attacker.y, defender.x, defender.y);
-  const ranged = dist > 1 || attacker.cls === "archer" || attacker.cls === "spitter";
+  const ranged = dist > 1 || attacker.cls === "patissier" || attacker.cls === "chili";
   if (ranged) {
     ui.effects.push({
-      kind: attacker.cls === "mage" || attacker.cls === "spitter" || attacker.cls === "warden"
-        ? "emberbolt" : "arrow",
+      kind: attacker.cls === "saucier" || attacker.cls === "chili" || attacker.cls === "expediter"
+        ? "saucearc" : "frosting",
       fromX: attacker.x, fromY: attacker.y, x: defender.x, y: defender.y, t: 0,
     });
   } else {
     ui.effects.push({
       kind: "slash", x: defender.x, y: defender.y, t: 0,
       flip: attacker.side === "enemy",
-      color: attacker.cls === "ashlord" ? "#ffb35c" : "#eaf2fa",
+      color: attacker.cls === "critic" ? "#f5b041" : "#ffffff",
     });
   }
   ui.unitAnim[defender.uid] = { x: defender.x, y: defender.y, flash: 1 };
@@ -102,15 +102,15 @@ function spawnStrikeEffect(attacker, defender) {
 function spawnAbilityEffect(unit, tx, ty) {
   const id = classOf(unit).ability.id;
   const tiles = abilityArea(state, unit, tx, ty);
-  if (id === "fireball") {
-    ui.effects.push({ kind: "fireball", fromX: unit.x, fromY: unit.y, x: tx, y: ty, tiles, t: 0 });
-  } else if (id === "volley") {
-    ui.effects.push({ kind: "volley", x: tx, y: ty, tiles, t: 0 });
-  } else if (id === "cleave") {
-    ui.effects.push({ kind: "cleave", x: unit.x, y: unit.y, t: 0 });
-  } else if (id === "skewer") {
-    ui.effects.push({ kind: "skewer", fromX: unit.x, fromY: unit.y, x: tx, y: ty, t: 0 });
-  } else if (id === "mend") {
+  if (id === "saucesplash") {
+    ui.effects.push({ kind: "saucesplash", fromX: unit.x, fromY: unit.y, x: tx, y: ty, tiles, t: 0 });
+  } else if (id === "sugarstorm") {
+    ui.effects.push({ kind: "sugarstorm", x: tx, y: ty, tiles, t: 0 });
+  } else if (id === "panslam") {
+    ui.effects.push({ kind: "panslam", x: unit.x, y: unit.y, t: 0 });
+  } else if (id === "kebab") {
+    ui.effects.push({ kind: "kebab", fromX: unit.x, fromY: unit.y, x: tx, y: ty, t: 0 });
+  } else if (id === "service") {
     ui.effects.push({ kind: "heal", x: tx, y: ty, t: 0 });
   }
 }
@@ -238,23 +238,23 @@ function showOverlay() {
   if (state.over === "defeat") {
     sfx.defeat();
     ui.overlay = {
-      kind: "defeat", title: "The Lanterns Fade",
-      message: "Your band has fallen. The valley keeps its embers a little longer — try again, Warden.",
-      buttonLabel: "Retry Chapter",
+      kind: "defeat", title: "Kitchen Closed",
+      message: "Your brigade has fallen. The Critic sharpens a one-star review — try the service again, Chef.",
+      buttonLabel: "Retry Service",
     };
   } else if (state.chapterIndex >= 2) {
     sfx.victory();
     ui.overlay = {
       kind: "victory", title: "Campaign Complete!",
-      message: state.chapter.winText + " Every lantern in the valley burns again.",
+      message: state.chapter.winText + " Three services, one legendary kitchen.",
       buttonLabel: "Play Again",
     };
   } else {
     sfx.victory();
     ui.overlay = {
-      kind: "victory", title: "Chapter Clear!",
-      message: state.chapter.winText + " Surviving heroes level up: +3 HP, +1 ATK.",
-      buttonLabel: "Next Chapter →",
+      kind: "victory", title: "Service Clear!",
+      message: state.chapter.winText + " Surviving chefs level up: +3 HP, +1 ATK.",
+      buttonLabel: "Next Service →",
     };
   }
 }
@@ -265,7 +265,7 @@ function endTurn() {
     const win = state.chapter.win;
     if (win.kind === "seize" && unit.x === win.x && unit.y === win.y) {
       unit.seized = true;
-      pushLog(state, unit.name + " seizes the Lantern Fort!", "good");
+      pushLog(state, unit.name + " seizes the Serving Pass!", "good");
     }
   }
   ui.abilityMode = false;

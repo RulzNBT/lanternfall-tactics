@@ -26,6 +26,8 @@ function makeUnit(side, cls, name, x, y, bonus) {
     alive: true,
     cooldown: 0,
     burnTurns: 0,
+    seasoned: false,
+    chilledTurns: 0,
     movedTiles: 0,
     hasMoved: false,
     level: bonus ? bonus.level : 1,
@@ -197,30 +199,31 @@ export function pushLog(state, text, kind) {
   if (state.log.length > 40) state.log.length = 40;
 }
 
-// Called when a unit's turn begins: cooldowns tick, ember and burn bite,
-// the lantern fort mends its holder. Returns events for floating text.
+// Called when a unit's turn begins: cooldowns and chill tick, burners
+// and simmer bite, the serving pass restores. Returns floater events.
 export function startOfTurn(state, unit) {
   const events = [];
   unit.hasMoved = false;
   unit.movedTiles = 0;
   if (unit.cooldown > 0) unit.cooldown -= 1;
+  if (unit.chilledTurns > 0) unit.chilledTurns -= 1;
   const terrain = terrainAt(state, unit.x, unit.y);
   if (terrain.burn) {
     unit.hp -= terrain.burn;
-    events.push({ unit, amount: -terrain.burn, label: "Ember " + terrain.burn });
-    pushLog(state, unit.name + " is scorched by ember ground (" + terrain.burn + ").", "bad");
+    events.push({ unit, amount: -terrain.burn, label: "Burner " + terrain.burn });
+    pushLog(state, unit.name + " is scorched by the hot burner (" + terrain.burn + ").", "bad");
   }
   if (unit.burnTurns > 0 && unit.hp > 0) {
     unit.burnTurns -= 1;
     unit.hp -= 3;
-    events.push({ unit, amount: -3, label: "Burn 3" });
-    pushLog(state, unit.name + " burns for 3.", "bad");
+    events.push({ unit, amount: -3, label: "Simmer 3" });
+    pushLog(state, unit.name + " simmers for 3.", "bad");
   }
   if (terrain.heal && unit.hp > 0 && unit.hp < unit.maxHp) {
     const healed = Math.min(terrain.heal, unit.maxHp - unit.hp);
     unit.hp += healed;
     events.push({ unit, amount: healed, label: "+" + healed });
-    pushLog(state, "The Lantern Fort mends " + unit.name + " (+" + healed + ").", "good");
+    pushLog(state, "The Serving Pass restores " + unit.name + " (+" + healed + ").", "good");
   }
   if (unit.hp <= 0 && unit.alive) {
     unit.hp = 0;
@@ -237,7 +240,7 @@ export function checkEnd(state) {
   if (state.over) return state.over;
   if (livingHeroes(state).length === 0) {
     state.over = "defeat";
-    pushLog(state, "The lanterns go dark...", "bad");
+    pushLog(state, "The kitchen goes dark...", "bad");
     return state.over;
   }
   const win = state.chapter.win;

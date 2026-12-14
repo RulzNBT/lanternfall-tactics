@@ -20,7 +20,7 @@ function scoreAttack(state, unit, tile, target) {
   let score = expectedDamage(fc) * 2;
   if (fc.damage * fc.strikes >= target.hp) score += 40; // secure the kill
   score += (1 - target.hp / target.maxHp) * 14; // finish the wounded
-  if (target.cls === "mage" || target.cls === "archer") score += 5; // soft targets
+  if (target.cls === "saucier" || target.cls === "patissier") score += 5; // soft targets
   // Price the counterattack honestly.
   if (fc.damage * fc.strikes < target.hp &&
       canHitFrom(state, target, target.x, target.y, tile)) {
@@ -58,10 +58,10 @@ export function chooseAction(state, unit) {
   if (best && best.score > -6) return best;
 
   // No worthwhile strike: close the distance, favouring cover and
-  // avoiding ember ground. Bosses hold their ground until heroes near.
+  // avoiding hot burners. Bosses hold their ground until heroes near.
   const nearest = foes.reduce((a, b) =>
     manhattan(unit.x, unit.y, a.x, a.y) <= manhattan(unit.x, unit.y, b.x, b.y) ? a : b);
-  if (unit.cls === "ashlord" &&
+  if (unit.cls === "critic" &&
       manhattan(unit.x, unit.y, nearest.x, nearest.y) > 5) {
     return { moveTo: { x: unit.x, y: unit.y }, targetUid: null };
   }

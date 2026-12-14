@@ -1,7 +1,8 @@
-// Deterministic screenshot poses. Each scene is a real mid-battle state
+// Deterministic screenshot poses. Each scene is a real mid-service state
 // built through the same state/combat code the player uses — units are
-// repositioned onto passable tiles, wounded, and the initiative queue is
-// rotated so the acting unit leads. Time is frozen and no AI runs.
+// repositioned onto passable tiles, wounded, seasoned or chilled, and
+// the initiative queue is rotated so the acting chef leads. Time is
+// frozen and no AI runs, so every number on screen is the game's own.
 
 import { createGame, buildQueue, pushLog } from "./state.js";
 
@@ -20,133 +21,143 @@ function rotateQueueTo(state, unit) {
   state.queue = state.queue.slice(idx).concat(state.queue.slice(0, idx));
 }
 
-// Chapter 1: Bram the archer, already advanced to the bridge approach,
-// lining up a lethal shot on a wounded husk across the river.
+// Service 1: Lina lines up a lethal frosting shot on a gremlin Theo has
+// already SEASONED — the forecast prices the +4 combo before she fires.
 function poseCover() {
   const state = createGame(0, null);
   state.round = 3;
-  place(state, "Rowan", 5, 4, 27);
-  place(state, "Sella", 4, 3, 28);
-  const bram = place(state, "Bram", 4, 4, 24);
-  place(state, "Mira", 3, 5, 19);
-  place(state, "Odile", 4, 5, 30);
-  const husk = place(state, "Ash Husk A", 7, 4, 6);
-  place(state, "Ash Husk B", 8, 5, 22);
-  place(state, "Cinder Spitter A", 10, 4, 18);
-  const huskC = place(state, "Ash Husk C", 8, 3, 15);
-  huskC.burnTurns = 2; // Mira's fireball, still smouldering (see log)
-  state.units.find((u) => u.name === "Mira").cooldown = 2;
-  state.units.find((u) => u.name === "Sella").cooldown = 1;
-  place(state, "Smoke Shade A", 9, 6, 20);
-  place(state, "Cinder Brute A", 10, 6, 35);
-  place(state, "Ash Husk D", 9, 4, 18);
-  place(state, "Smoke Shade B", 10, 2, 20);
+  place(state, "Mara", 5, 6, 27);
+  place(state, "Rocco", 3, 2, 28);
+  const lina = place(state, "Lina", 4, 4, 24);
+  place(state, "Theo", 2, 5, 19);
+  place(state, "June", 4, 6, 30);
+  const gremlin = place(state, "Grease Gremlin A", 7, 4, 9);
+  gremlin.seasoned = true;
+  place(state, "Grease Gremlin B", 8, 5, 22);
+  place(state, "Chili Imp A", 10, 4, 18);
+  const gremlinC = place(state, "Grease Gremlin C", 8, 3, 15);
+  gremlinC.burnTurns = 2;
+  state.units.find((u) => u.name === "Theo").cooldown = 2;
+  state.units.find((u) => u.name === "Rocco").cooldown = 1;
+  place(state, "Paring Sprite A", 9, 6, 20);
+  place(state, "Stockpot Brute A", 10, 6, 35);
+  place(state, "Grease Gremlin D", 9, 4, 18);
+  place(state, "Paring Sprite B", 10, 2, 20);
   state.foesFelled = 0;
   state.log = [];
-  pushLog(state, "Rowan strikes Ash Husk A for 8.", "good");
-  pushLog(state, "Smoke Shade A misses Sella — Pinewood cover (needed 74%).", "good");
-  pushLog(state, "Mira burns Ash Husk C for 9. It catches fire!", "good");
-  pushLog(state, "Bram to act — a wounded husk is in range.", "info");
-  rotateQueueTo(state, bram);
-  // Bram's arrow is mid-flight over the river; the forecast prices it.
+  pushLog(state, "Mara hits Grease Gremlin A for 8.", "good");
+  pushLog(state, "Paring Sprite A misses Rocco — Counter Cover (needed 74%).", "good");
+  pushLog(state, "Theo sauces Grease Gremlin A. It is SEASONED!", "good");
+  pushLog(state, "Lina to act — a seasoned gremlin is in range.", "info");
+  rotateQueueTo(state, lina);
   return {
-    state, hover: { x: husk.x, y: husk.y }, abilityMode: false,
-    effects: [{ kind: "arrow", fromX: bram.x, fromY: bram.y, x: husk.x, y: husk.y, t: 0.74 }],
+    state, hover: { x: gremlin.x, y: gremlin.y }, abilityMode: false,
+    effects: [{ kind: "frosting", fromX: lina.x, fromY: lina.y, x: gremlin.x, y: gremlin.y, t: 0.74 }],
   };
 }
 
-// Chapter 2: Mira aiming a Fireball cross over foes clustered before the
-// Lantern Fort, its brute still holding the gate.
+// Service 2: Theo aiming Sauce Splash over foes clustered before the
+// Serving Pass, its brute still holding the pass itself.
 function poseAbility() {
   const state = createGame(1, null);
   state.round = 4;
-  place(state, "Rowan", 6, 5, 24);
-  place(state, "Sella", 5, 3, 21);
-  place(state, "Bram", 4, 6, 24);
-  const mira = place(state, "Mira", 6, 4, 22);
-  place(state, "Odile", 5, 5, 26);
-  place(state, "Ash Husk A", 9, 4, 17);
-  place(state, "Cinder Spitter A", 8, 3, 18);
-  place(state, "Smoke Shade A", 7, 6, 14);
-  place(state, "Ash Husk B", 8, 5, 22);
-  place(state, "Cinder Brute A", 10, 4, 31);
-  place(state, "Cinder Spitter B", 9, 7, 12);
-  place(state, "Ash Husk C", 7, 3, 22);
-  place(state, "Smoke Shade B", 6, 6, 20);
-  place(state, "Cinder Spitter C", 7, 1, 16);
+  place(state, "Mara", 6, 5, 24);
+  place(state, "Rocco", 5, 3, 21);
+  place(state, "Lina", 4, 6, 24);
+  const theo = place(state, "Theo", 6, 4, 22);
+  place(state, "June", 5, 5, 26);
+  place(state, "Grease Gremlin A", 8, 4, 17);
+  place(state, "Chili Imp A", 8, 3, 18);
+  place(state, "Paring Sprite A", 8, 5, 14);
+  place(state, "Grease Gremlin B", 9, 4, 22);
+  place(state, "Stockpot Brute A", 10, 4, 31);
+  place(state, "Chili Imp B", 9, 7, 12);
+  place(state, "Grease Gremlin C", 7, 3, 22);
+  place(state, "Paring Sprite B", 6, 6, 20);
+  place(state, "Chili Imp C", 7, 1, 16);
   state.log = [];
-  pushLog(state, "Sella skewers Ash Husk C for 7.", "good");
-  pushLog(state, "Cinder Brute A holds the Lantern Fort (+3 DEF).", "bad");
-  pushLog(state, "Mira raises her Emberstaff — Fireball ready.", "info");
-  rotateQueueTo(state, mira);
-  // Ember charge swirling around Mira's staff while she aims the cross.
+  pushLog(state, "Rocco skewers Grease Gremlin C for 7.", "good");
+  pushLog(state, "Stockpot Brute A holds the Serving Pass (+3 DEF).", "bad");
+  pushLog(state, "Theo raises the ladle — Sauce Splash ready.", "info");
+  rotateQueueTo(state, theo);
   return {
     state, hover: { x: 8, y: 4 }, abilityMode: true,
-    effects: [{ kind: "chargeup", x: mira.x, y: mira.y, t: 0.72, color: "#ffb35c" }],
+    effects: [{ kind: "chargeup", x: theo.x, y: theo.y, t: 0.72, color: "#e67e22" }],
   };
 }
 
-// Chapter 3: Rowan face to face with The Ashlord on ember ground, the
-// forecast pricing the counterattack before he commits.
+// Service 3: Mara face to face with the Midnight Critic on a hot burner,
+// seasoned by Theo, the forecast pricing her combo and his counter.
 function poseBoss() {
-  const state = createGame(2, { rowan: { hp: 6, atk: 2, level: 3 } });
+  const state = createGame(2, {
+    mara: { hp: 6, atk: 2, level: 3 },
+    rocco: { hp: 3, atk: 1, level: 2 },
+    lina: { hp: 3, atk: 1, level: 2 },
+    theo: { hp: 3, atk: 1, level: 2 },
+    june: { hp: 3, atk: 1, level: 2 },
+  });
   state.round = 5;
-  const rowan = place(state, "Rowan", 5, 4, 31);
-  place(state, "Sella", 4, 3, 25);
-  place(state, "Bram", 3, 6, 20);
-  place(state, "Mira", 3, 5, 22);
-  place(state, "Odile", 4, 5, 28);
-  const ashlord = place(state, "The Ashlord", 6, 4, 38);
-  ashlord.burnTurns = 1; // standing on ember ground
-  state.units.find((u) => u.name === "Mira").cooldown = 2;
-  place(state, "Cinder Brute A", 8, 3, 30);
-  place(state, "Smoke Shade A", 8, 5, 20);
-  place(state, "Cinder Spitter A", 10, 2, 18);
-  place(state, "Cinder Spitter B", 10, 6, 9);
-  place(state, "Ash Husk A", 7, 3, 22);
-  place(state, "Ash Husk B", 7, 5, 13);
-  place(state, "Smoke Shade B", 6, 7, 20);
+  const mara = place(state, "Mara", 6, 6, 31);
+  place(state, "Rocco", 4, 3, 25);
+  place(state, "Lina", 3, 6, 20);
+  place(state, "Theo", 3, 5, 22);
+  place(state, "June", 4, 5, 28);
+  const critic = place(state, "The Midnight Critic", 6, 4, 38);
+  critic.burnTurns = 1;
+  critic.seasoned = true;
+  state.units.find((u) => u.name === "Theo").cooldown = 2;
+  place(state, "Stockpot Brute A", 8, 3, 30);
+  place(state, "Paring Sprite A", 8, 5, 20);
+  place(state, "Chili Imp A", 10, 2, 18);
+  place(state, "Chili Imp B", 10, 6, 9);
+  place(state, "Grease Gremlin A", 7, 3, 22);
+  place(state, "Grease Gremlin B", 7, 5, 13);
+  place(state, "Paring Sprite B", 6, 7, 20);
   state.foesFelled = 0;
   state.log = [];
-  pushLog(state, "Bram riddles Cinder Spitter B for 8.", "good");
-  pushLog(state, "The Ashlord advances onto ember ground.", "bad");
-  pushLog(state, "Rowan to act — the counterattack is priced below.", "info");
-  rotateQueueTo(state, rowan);
-  // Rowan's oathblade mid-slash; the forecast prices the counter.
+  pushLog(state, "Lina frosts Chili Imp B for 8. It is CHILLED!", "good");
+  pushLog(state, "Theo seasons the Critic — next hit deals +4.", "good");
+  pushLog(state, "Mara to act — the counterattack is priced below.", "info");
+  rotateQueueTo(state, mara);
   return {
-    state, hover: { x: ashlord.x, y: ashlord.y }, abilityMode: false,
-    effects: [{ kind: "slash", x: ashlord.x, y: ashlord.y, t: 0.62, flip: false, color: "#ffe9b0" }],
+    state, hover: { x: critic.x, y: critic.y }, abilityMode: false,
+    effects: [],
   };
 }
 
-// Chapter-clear overlay over the won river crossing.
+// Campaign-complete overlay over the won final service.
 function poseVictory() {
-  const state = createGame(0, null);
-  state.round = 6;
-  place(state, "Rowan", 8, 4, 22);
-  place(state, "Sella", 10, 3, 18);
-  place(state, "Bram", 7, 5, 24);
-  place(state, "Mira", 7, 3, 15);
-  place(state, "Odile", 8, 5, 26);
+  const state = createGame(2, {
+    mara: { hp: 6, atk: 2, level: 3 },
+    rocco: { hp: 3, atk: 1, level: 2 },
+    lina: { hp: 3, atk: 1, level: 2 },
+    theo: { hp: 3, atk: 1, level: 2 },
+    june: { hp: 3, atk: 1, level: 2 },
+  });
+  state.round = 7;
+  place(state, "Mara", 9, 4, 22);
+  place(state, "Rocco", 8, 3, 18);
+  place(state, "Lina", 7, 5, 24);
+  place(state, "Theo", 8, 5, 15);
+  place(state, "June", 9, 5, 26);
   for (const unit of state.units) {
     if (unit.side === "enemy") { unit.alive = false; unit.hp = 0; }
   }
   state.foesFelled = 8;
   state.over = "victory";
   state.log = [];
-  pushLog(state, "Victory! The crossing is yours.", "good");
+  pushLog(state, "Victory! Five stars. The Critic asks for the recipe.", "good");
   state.queue = buildQueue(state);
   return {
     state,
     hover: null,
     abilityMode: false,
-    effects: [{ kind: "lanternburst", x: 6, y: 4, t: 0.55 }],
+    effects: [],
     overlay: {
       kind: "victory",
-      title: "Chapter Clear!",
-      message: state.chapter.winText +
-        " Surviving heroes level up: +3 HP, +1 ATK.",
-      buttonLabel: "Next Chapter →",
+      title: "Campaign Complete!",
+      message: state.chapter.winText + " Three services, one legendary kitchen.",
+      buttonLabel: "Play Again",
     },
   };
 }

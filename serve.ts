@@ -35,5 +35,5 @@ const server = createServer(async (req, res) => {
 });
 
 server.listen(8080, () => {
-  console.log("Lanternfall Tactics at http://localhost:8080/");
+  console.log("ORDER UP! Kitchen Brigade Tactics at http://localhost:8080/");
 });

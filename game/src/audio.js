@@ -68,15 +68,15 @@ export const sfx = {
   defeat() { [392, 330, 262, 196].forEach((f, i) => tone(f, 0.34, "triangle", 0.12, null, i * 0.17)); },
 };
 
-// A slow lantern-lit arpeggio in D minor, kept well under the effects.
-const SCALE = [293.66, 349.23, 440, 523.25, 587.33, 523.25, 440, 349.23];
+// A cheerful kitchen arpeggio in C major, kept well under the effects.
+const SCALE = [261.63, 329.63, 392, 523.25, 659.25, 523.25, 392, 329.63];
 export function startMusic() {
   if (musicTimer || !ensureContext()) return;
   musicTimer = setInterval(() => {
     if (muted) return;
     const freq = SCALE[musicStep % SCALE.length];
     tone(freq, 0.9, "sine", 0.035);
-    if (musicStep % 8 === 0) tone(146.83, 1.8, "sine", 0.04);
+    if (musicStep % 8 === 0) tone(130.81, 1.8, "sine", 0.04);
     musicStep += 1;
   }, 460);
 }
