@@ -948,13 +948,13 @@ function drawUnit(ctx, state, unit, ui) {
   if (unit.side === "enemy" && !state.over) {
     const target = intentTarget(state, unit);
     if (target) {
-      const label = "→" + target.name[0];
-      ctx.font = "700 10px " + SANS;
-      const w = ctx.measureText(label).width + 9;
+      const label = "→ " + target.name;
+      ctx.font = "700 11px " + SANS;
+      const w = ctx.measureText(label).width + 12;
       const ix = cx + 15, iy = cy - 40;
       ctx.fillStyle = "rgba(51,36,26,0.82)";
-      roundedPath(ctx, ix, iy, w, 15, 7.5); ctx.fill();
-      text(ctx, label, ix + w / 2, iy + 11, 10, "#ffe3a3", "center", true);
+      roundedPath(ctx, ix, iy, w, 17, 8.5); ctx.fill();
+      text(ctx, label, ix + w / 2, iy + 12.5, 11, "#ffe3a3", "center", true);
     }
   }
 }
@@ -1428,12 +1428,13 @@ function drawOverlay(ctx, state, ui) {
     o.kind === "defeat" ? COLORS.tomatoDeep : COLORS.tealDeep, "center", true, SERIF);
   wrap(ctx, o.message, bx + 60, by + 106, bw - 120, 15.5, COLORS.ink, 21, 3);
   const stats = [
-    ["Rounds fought", String(state.round)],
-    ["Foes 86'd", String(state.foesFelled)],
+    ["Services cleared", (state.over === "victory" ? state.chapterIndex + 1 : state.chapterIndex) + " / 3"],
+    ["Rounds this service", String(state.round)],
+    ["Foes 86'd this service", String(state.foesFelled)],
     ["Chefs standing", livingHeroes(state).length + " / 5"],
   ];
   stats.forEach(([label, value], i) => {
-    const sy = by + 184 + i * 31;
+    const sy = by + 178 + i * 27;
     ctx.fillStyle = "rgba(217,58,43,0.07)";
     roundedPath(ctx, bx + 80, sy - 21, bw - 160, 27, 6); ctx.fill();
     text(ctx, label, bx + 96, sy, 16, COLORS.dim);
@@ -1486,8 +1487,8 @@ export function draw(ctx, state, ui) {
   drawFloaters(ctx, ui);
   drawHud(ctx, state, ui);
   text(ctx,
-    "Click teal tile: move · Click ringed foe: strike · Q ability · Space wait · Arrows/WASD + Enter · Tab next chef · Esc cancel · M mute",
-    BOARD_X, VIEW_H - 5, 11.5, COLORS.dim);
+    "Click teal: move · Click ringed foe: strike · Q ability · Space wait · WASD + Enter · Tab chef · Esc cancel · M mute",
+    BOARD_X, VIEW_H - 6, 12, COLORS.dim);
   drawBanner(ctx, state, ui);
   drawOverlay(ctx, state, ui);
   drawEffects(ctx, ui, "clocheburst");

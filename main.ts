@@ -1,4 +1,4 @@
-// Lanternfall Tactics — hand-in program.
+// ORDER UP! Kitchen Brigade Tactics — hand-in program.
 // Copies game/ and screenshots/ to the output directory (/output in the
 // grader, MAKEFUN_OUTPUT_DIR elsewhere) and writes dossier.json with the
 // kit's buildDossier under this competition's caps.

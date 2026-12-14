@@ -26,11 +26,11 @@ function rotateQueueTo(state, unit) {
 function poseCover() {
   const state = createGame(0, null);
   state.round = 3;
-  place(state, "Mara", 5, 6, 27);
-  place(state, "Rocco", 3, 2, 28);
+  place(state, "Mara", 5, 7, 27);
+  place(state, "Rocco", 2, 1, 28);
   const lina = place(state, "Lina", 4, 4, 24);
-  place(state, "Theo", 2, 5, 19);
-  place(state, "June", 4, 6, 30);
+  place(state, "Theo", 1, 4, 19);
+  place(state, "June", 3, 7, 30);
   const gremlin = place(state, "Grease Gremlin A", 7, 4, 9);
   gremlin.seasoned = true;
   place(state, "Grease Gremlin B", 8, 5, 22);
@@ -97,7 +97,7 @@ function poseBoss() {
     june: { hp: 3, atk: 1, level: 2 },
   });
   state.round = 5;
-  const mara = place(state, "Mara", 6, 6, 31);
+  const mara = place(state, "Mara", 5, 6, 31);
   place(state, "Rocco", 4, 3, 25);
   place(state, "Lina", 3, 6, 20);
   place(state, "Theo", 3, 5, 22);
